@@ -32,6 +32,21 @@ Or run the test suite:
 npm test                # starts the server, plays a full round over WebSocket, asserts everything
 ```
 
+## APK files (prebuilt, committed on the branch)
+
+Signed debug-key APKs are committed under [`apk/`](apk) on the delivery branch:
+
+- [`apk/bike-ride-tv.apk`](https://raw.githubusercontent.com/mtabrzai/cargame/vibe/bikegame-ba42df/apk/bike-ride-tv.apk) — Fire TV app
+- [`apk/br-remote.apk`](https://raw.githubusercontent.com/mtabrzai/cargame/vibe/bikegame-ba42df/apk/br-remote.apk) — phone remote app
+
+The repo is private, so open those links while logged in to GitHub (or use the
+web UI: branch → `apk/` → file → Download), or grab the `bike-ride-apks` artifact
+from the latest [Actions run](https://github.com/mtabrzai/cargame/actions/workflows/build-apks.yml)
+(the `.github/workflows/build-apks.yml` workflow rebuilds both APKs on every push/PR).
+Install with `adb install apk/bike-ride-tv.apk` (Fire TV) and `adb install apk/br-remote.apk`
+(phone). Note: these are signed with a CI debug key — if you previously installed a
+build signed with a different key, uninstall it first.
+
 ## Android apps (Fire TV + phone)
 
 See [`android/README.md`](android/README.md). One Gradle project builds **both** APKs:
