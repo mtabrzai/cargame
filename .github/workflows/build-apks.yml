@@ -1,0 +1,63 @@
+name: Build APKs (Fire TV + phone)
+
+on:
+  push:
+    branches: [main, "vibe/**"]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - name: Install Android SDK
+        uses: android-actions/setup-android@v3
+        with:
+          accept-android-sdk-licenses: true
+
+      - name: Install SDK platform + build tools
+        run: |
+          sdkmanager "platforms;android-34" "build-tools;34.0.0" "platform-tools"
+
+      - name: Install Gradle 8.5
+        run: |
+          curl -sL -o gradle.zip https://services.gradle.org/distributions/gradle-8.5-bin.zip
+          unzip -q gradle.zip -d /opt
+          echo "/opt/gradle-8.5/bin" >> "$GITHUB_PATH"
+
+      - name: Generate debug keystore (so APKs are installable via adb)
+        run: |
+          mkdir -p ~/.android
+          keytool -genkeypair -v -keystore ~/.android/debug.keystore \
+            -storepass android -keypass android -alias androiddebugkey \
+            -dname "CN=Android Debug,O=Android,C=US" \
+            -keyalg RSA -keysize 2048 -validity 10000
+
+      - name: Build tv + remote APKs (debug-signed)
+        working-directory: android
+        run: gradle :app:assembleTvDebug :app:assembleRemoteDebug --no-daemon
+
+      - name: Rename APKs
+        run: |
+          mkdir -p dist
+          cp android/app/build/outputs/apk/tv/debug/app-tv-debug.apk dist/bike-ride-tv.apk
+          cp android/app/build/outputs/apk/remote/debug/app-remote-debug.apk dist/br-remote.apk
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bike-ride-apks
+          path: dist/*.apk
+          retention-days: 30
+
+      - name: Summary
+        run: |
+          echo "Built APKs (download from the 'bike-ride-apks' artifact on this run):" >> "$GITHUB_STEP_SUMMARY"
+          echo "- bike-ride-tv.apk  → adb install on the Fire TV" >> "$GITHUB_STEP_SUMMARY"
+          echo "- br-remote.apk     → adb install on the phone" >> "$GITHUB_STEP_SUMMARY"
