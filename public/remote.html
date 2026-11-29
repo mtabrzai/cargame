@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+  <meta name="theme-color" content="#0b0f14">
+  <title>Bike Ride — Remote</title>
+  <link rel="stylesheet" href="style.css">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="data:,">
+</head>
+<body class="remote">
+
+  <div id="connect-screen" class="screen">
+    <h1 class="logo">BIKE RIDE</h1>
+    <p class="subtitle">Enter the 4-letter room code shown on your Fire TV</p>
+    <input id="code-input" maxlength="4" inputmode="text" autocomplete="off"
+           autocapitalize="characters" autocorrect="off" spellcheck="false" placeholder="····">
+    <button id="join-btn" class="btn">CONNECT</button>
+    <div id="conn-error"></div>
+  </div>
+
+  <div id="play-screen" class="screen" hidden>
+    <div id="hud">
+      <span class="room" id="r-room">····</span>
+      <span class="score" id="r-score">0</span>
+      <span class="lives" id="r-lives">♥♥♥</span>
+      <span class="spd" id="r-spd">0%</span>
+    </div>
+    <div id="remote-status">Hold the phone horizontally and tilt left/right to steer.</div>
+    <div id="track"><div id="bike-ind">🏍</div></div>
+    <div class="controls">
+      <div class="speed-row">
+        <button id="brake-btn" class="btn">▼ BRAKE</button>
+        <button id="gas-btn" class="btn">▲ GAS</button>
+      </div>
+      <div class="move-row">
+        <button id="left-btn" class="btn secondary">◀</button>
+        <button id="tilt-btn" class="btn secondary">Enable tilt</button>
+        <button id="right-btn" class="btn secondary">▶</button>
+      </div>
+      <button id="start-btn" class="btn">START</button>
+      <p class="hint">Tilt the phone left/right to steer the bike — hold it straight to go straight.
+      Hold GAS to accelerate, BRAKE to slow down. The ◀ ▶ buttons nudge the bike when tilt is off.</p>
+    </div>
+  </div>
+
+  <script src="remote.js"></script>
+</body>
+</html>
