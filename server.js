@@ -4,7 +4,18 @@ const http = require('http');
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
+const os = require('os');
 const wsmini = require('./lib/wsmini');
+
+function lanIPv4() {
+  for (const ifaces of Object.values(os.networkInterfaces())) {
+    for (const i of ifaces || []) {
+      if (i && i.family === 'IPv4' && !i.internal) return i.address;
+    }
+  }
+  return null;
+}
+const LAN_IP = lanIPv4();
 
 const PORT = Number(process.env.PORT || 8080);
 const HOST = process.env.HOST || '0.0.0.0';
@@ -323,7 +334,7 @@ wsmini.attach(server, (conn) => {
         }
         room.display = conn;
         room.deadAt = 0;
-        conn.send(JSON.stringify({ t: 'welcome', role: 'display', room: room.code, w: W, h: H }));
+        conn.send(JSON.stringify({ t: 'welcome', role: 'display', room: room.code, w: W, h: H, ip: LAN_IP }));
       } else if (role === 'remote') {
         room = rooms.get(code);
         if (!room) {

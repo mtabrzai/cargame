@@ -408,7 +408,9 @@ public class MiniServer {
                     room.display = c;
                     room.deadAt = 0;
                     c.room = room;
-                    c.send("{\"t\":\"welcome\",\"role\":\"display\",\"room\":\"" + room.code + "\",\"w\":" + W + ",\"h\":" + H + "}");
+                    String ip = localIpv4();
+                    c.send("{\"t\":\"welcome\",\"role\":\"display\",\"room\":\"" + room.code + "\",\"w\":" + W + ",\"h\":" + H
+                            + ",\"ip\":\"" + (ip == null ? "" : ip) + "\"}");
                 }
             } else if ("remote".equals(role)) {
                 Room room = rooms.get(code);

@@ -18,9 +18,11 @@
 
   let ws = null;
   let roomCode = new URLSearchParams(location.search).get('room') || '';
+  let lanIp = null;
   let st = null;
   let lastMsgAt = 0;
   let localTarget = 0.5;
+  let lastLocalInputAt = 0;
   let shake = 0;
   const particles = [];
   const popups = [];
@@ -62,11 +64,13 @@
     lastMsgAt = performance.now();
     if (m.t === 'welcome') {
       roomCode = m.room;
+      lanIp = m.ip || null;
       history.replaceState(null, '', '?room=' + roomCode);
       statusEl.hidden = true;
       newRoomBtn.hidden = false;
     } else if (m.t === 's') {
       st = m;
+      if (performance.now() - lastLocalInputAt > 2000) localTarget = m.x;
     } else if (m.t === 'e') {
       onEvent(m);
     }
@@ -107,11 +111,9 @@
   }
 
   window.addEventListener('keydown', (e) => {
-    if (e.key === 'ArrowLeft') {
-      localTarget = Math.max(0, localTarget - 0.06);
-      send({ t: 'i', x: localTarget });
-    } else if (e.key === 'ArrowRight') {
-      localTarget = Math.min(1, localTarget + 0.06);
+    if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+      lastLocalInputAt = performance.now();
+      localTarget = Math.min(1, Math.max(0, localTarget + (e.key === 'ArrowRight' ? 0.06 : -0.06)));
       send({ t: 'i', x: localTarget });
     } else if (e.key === ' ' || e.key === 'Enter') {
       send({ t: 'a', a: st && (st.st === 'lobby' || st.st === 'over') ? 'start' : 'restart' });
@@ -382,7 +384,8 @@
     }
     ctx.fillStyle = '#94a3b8';
     ctx.font = '34px system-ui';
-    ctx.fillText(`On your phone open  ${location.host}/remote  and enter the code`, W / 2, 880);
+    const remoteUrl = lanIp ? `http://${lanIp}:${location.port}/remote` : `${location.host}/remote`;
+    ctx.fillText(`On your phone open  ${remoteUrl}  and enter the code`, W / 2, 880);
     ctx.fillText('Hold the phone horizontally — tilt left/right to steer, GAS / BRAKE buttons for speed', W / 2, 940);
   }
 
