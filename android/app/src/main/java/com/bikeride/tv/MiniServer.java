@@ -20,7 +20,6 @@ import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.util.ArrayList;
 import java.util.Enumeration;
-import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -36,8 +35,9 @@ import java.util.concurrent.TimeUnit;
  * Self-contained game server inside the Fire TV app (port of server.js + lib/wsmini.js).
  *
  * - HTTP: serves the bundled web app (assets/web) so the TV WebView loads http://127.0.0.1:&lt;port&gt;/
- * - WebSocket: same protocol as server.js ({t:hello|i|v|a} in, {t:welcome|err|s|e} out), /ws or any path
- * - 60 fps server-authoritative simulation with 4-letter rooms
+ * - WebSocket: same protocol as server.js (phone: hello|i|a, TV: hello|s|e, server: welcome|peers|tv|err), /ws or any path
+ * - pairs the TV page with phones by a 4-letter room code and passes messages between them;
+ *   the game itself runs in the TV page (public/sim.js), so there is only one copy of the rules
  * - UDP discovery responder (like FireCric): answers BIKERIDE_DISCOVER 1 with BIKERIDE 1 &lt;ip&gt; &lt;port&gt; &lt;name&gt;
  *
  * Pure Java (no android.* imports) so it can be unit-tested on the JVM via main().
@@ -56,25 +56,9 @@ public class MiniServer {
 
     private static final String WS_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
 
-    private static final int W = 1920;
-    private static final int H = 1080;
-    private static final int ROAD_X = 510;
-    private static final int ROAD_W = 900;
-    private static final int LANES = 4;
-    private static final int LANE_W = ROAD_W / LANES;
-    private static final int BIKE_Y = H - 170;
-    private static final int BIKE_W = 76;
-    private static final int BIKE_H = 140;
-    private static final int COIN_R = 34;
-    private static final long TICK_MS = 1000 / 60;
     private static final long ROOM_TTL_MS = 5 * 60 * 1000;
     private static final String ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789";
-    private static final int MAX_LIVES = 3;
-    private static final double CRUISE_V = 0.55;
-    private static final double INVINCIBLE_S = 1.6;
-    private static final int COIN_PTS = 25;
-    private static final double LEVEL_STEP = 1500;
-    private static final int MAX_LEVEL = 5;
+    private static final int MAX_MSG = 2048;
 
     private static final Map<String, String> MIME = new LinkedHashMap<>();
     static {
@@ -86,6 +70,7 @@ public class MiniServer {
         MIME.put(".png", "image/png");
         MIME.put(".svg", "image/svg+xml");
         MIME.put(".ico", "image/x-icon");
+        MIME.put(".jpg", "image/jpeg");
     }
 
     private final AssetSource assets;
@@ -118,7 +103,7 @@ public class MiniServer {
             t.setDaemon(true);
             return t;
         });
-        ticker.scheduleAtFixedRate(this::tickAll, TICK_MS, TICK_MS, TimeUnit.MILLISECONDS);
+        ticker.scheduleAtFixedRate(this::dropOldRooms, 30, 30, TimeUnit.SECONDS);
         Thread accept = new Thread(this::acceptLoop, "br-accept");
         accept.setDaemon(true);
         accept.start();
@@ -213,6 +198,8 @@ public class MiniServer {
 
     private void serveHttp(Socket s, String rawPath) throws IOException {
         OutputStream out = s.getOutputStream();
+        int query = rawPath.indexOf('?');
+        if (query >= 0) rawPath = rawPath.substring(0, query);
         String p;
         try {
             p = java.net.URLDecoder.decode(rawPath, "UTF-8");
@@ -308,6 +295,7 @@ public class MiniServer {
                     if (masked) {
                         mask = readBytes(4);
                     }
+                    if (len < 0 || len > 65536) break; // nothing we accept is this big
                     byte[] payload = readBytes(len);
                     if (masked) {
                         for (int i = 0; i < payload.length; i++) payload[i] ^= mask[i & 3];
@@ -392,329 +380,98 @@ public class MiniServer {
     // ---------------- protocol handling ----------------
 
     private void onMessage(WSConn c, String raw) {
+        if (raw.length() > MAX_MSG) return;
         Map<String, Object> m = parseJsonObject(raw);
         if (m == null) return;
         Object t = m.get("t");
         if ("hello".equals(t)) {
-            String role = str(m.get("role"));
-            String code = str(m.get("room")).toUpperCase(Locale.US);
-            if ("display".equals(role)) {
-                Room room = code.isEmpty() ? null : rooms.get(code);
-                if (room == null) room = createRoom(code.isEmpty() ? null : code);
-                synchronized (room) {
-                    if (room.display != null && room.display != c) {
-                        room.display.close();
-                    }
-                    room.display = c;
-                    room.deadAt = 0;
-                    c.room = room;
-                    String ip = localIpv4();
-                    c.send("{\"t\":\"welcome\",\"role\":\"display\",\"room\":\"" + room.code + "\",\"w\":" + W + ",\"h\":" + H
-                            + ",\"ip\":\"" + (ip == null ? "" : ip) + "\"}");
-                }
-            } else if ("remote".equals(role)) {
-                Room room = rooms.get(code);
-                if (room == null) {
-                    c.send("{\"t\":\"err\",\"msg\":\"Room not found. Check the 4-letter code on the TV.\"}");
-                    return;
-                }
-                synchronized (room) {
-                    room.remotes.add(c);
-                    c.room = room;
-                    c.send("{\"t\":\"welcome\",\"role\":\"remote\",\"room\":\"" + room.code + "\",\"w\":" + W + ",\"h\":" + H + "}");
-                }
-            }
+            if (c.room == null) hello(c, str(m.get("role")), str(m.get("room")).toUpperCase(Locale.US));
             return;
         }
         Room room = c.room;
         if (room == null) return;
-        synchronized (room) {
-            if ("i".equals(t) && m.get("x") instanceof Number) {
-                room.target = clamp(((Number) m.get("x")).doubleValue(), 0, 1);
-            } else if ("v".equals(t) && m.get("v") instanceof Number) {
-                room.vTarget = clamp(((Number) m.get("v")).doubleValue(), 0, 1);
-            } else if ("a".equals(t)) {
-                String a = str(m.get("a"));
-                if ("start".equals(a) && ("lobby".equals(room.status) || "over".equals(room.status))) {
-                    startGame(room);
-                } else if ("restart".equals(a) && !"lobby".equals(room.status)) {
-                    startGame(room);
-                }
+        if (room.display == c) {
+            if ("s".equals(t) || "e".equals(t)) toPhones(room, raw);
+        } else if (room.remotes.contains(c)) {
+            if ("i".equals(t) || "a".equals(t)) toTv(room, raw);
+        }
+    }
+
+    private void hello(WSConn c, String role, String code) {
+        if ("display".equals(role)) {
+            Room room = code.isEmpty() ? null : rooms.get(code);
+            if (room == null) room = createRoom(code.matches("[A-Z2-9]{4}") ? code : null);
+            WSConn old = room.display;
+            room.display = c;
+            c.room = room;
+            if (old != null && old != c) old.close();
+            String ip = localIpv4();
+            c.send("{\"t\":\"welcome\",\"role\":\"display\",\"room\":\"" + room.code + "\",\"ip\":\"" + (ip == null ? "" : ip) + "\"}");
+            sayPeers(room);
+            toPhones(room, "{\"t\":\"tv\",\"on\":true}");
+        } else if ("remote".equals(role)) {
+            Room room = rooms.get(code);
+            if (room == null) {
+                c.send("{\"t\":\"err\",\"msg\":\"Room not found. Check the 4-letter code on the TV.\"}");
+                return;
             }
+            room.remotes.add(c);
+            c.room = room;
+            c.send("{\"t\":\"welcome\",\"role\":\"remote\",\"room\":\"" + room.code + "\"}");
+            sayPeers(room);
         }
     }
 
     private void onClose(WSConn c) {
         Room room = c.room;
         if (room == null) return;
-        synchronized (room) {
-            if (room.display == c) {
-                room.display = null;
-                room.deadAt = System.currentTimeMillis();
-            }
-            room.remotes.remove(c);
-            if (room.display == null && room.remotes.isEmpty()) {
-                room.deadAt = System.currentTimeMillis();
-            }
+        if (room.display == c) {
+            room.display = null;
+            toPhones(room, "{\"t\":\"tv\",\"on\":false}");
         }
-    }
-
-    // ---------------- game simulation (port of server.js) ----------------
-
-    private static class Obstacle {
-        double x, y, own;
-        int w, h, c;
-    }
-
-    private static class Pickup {
-        double x, y;
+        if (room.remotes.remove(c)) sayPeers(room);
+        if (room.display == null && room.remotes.isEmpty()) room.deadAt = System.currentTimeMillis();
     }
 
     private static class Room {
         final String code;
-        WSConn display;
+        volatile WSConn display;
         final Set<WSConn> remotes = ConcurrentHashMap.newKeySet();
-        double target = 0.5;
-        double x = 0.5;
-        double vTarget = CRUISE_V;
-        double v = 0;
-        double dist = 0;
-        int score;
-        int coinPts;
-        int coins;
-        int lives = MAX_LIVES;
-        int level = 1;
-        String status = "lobby";
-        double countdown;
-        int best;
-        double inv;
-        double off;
-        final List<Obstacle> obstacles = new ArrayList<>();
-        final List<Pickup> pickups = new ArrayList<>();
-        double nextCarIn;
-        double nextCoinIn;
-        long deadAt;
+        volatile long deadAt = System.currentTimeMillis();
 
         Room(String code) {
             this.code = code;
         }
     }
 
-    private static double clamp(double v, double a, double b) {
-        return v < a ? a : v > b ? b : v;
-    }
-
-    private static double laneCenter(int lane) {
-        return ROAD_X + LANE_W * (lane + 0.5);
-    }
-
     private Room createRoom(String code) {
-        if (code == null || code.isEmpty()) {
-            String c;
-            do {
-                StringBuilder sb = new StringBuilder(4);
-                for (int i = 0; i < 4; i++) sb.append(ALPHABET.charAt((int) (Math.random() * ALPHABET.length())));
-                c = sb.toString();
-            } while (rooms.containsKey(c));
-            code = c;
+        while (code == null || code.isEmpty()) {
+            StringBuilder sb = new StringBuilder(4);
+            for (int i = 0; i < 4; i++) sb.append(ALPHABET.charAt((int) (Math.random() * ALPHABET.length())));
+            if (!rooms.containsKey(sb.toString())) code = sb.toString();
         }
         Room room = new Room(code);
         rooms.put(code, room);
         return room;
     }
 
-    private void startGame(Room room) {
-        room.dist = 0;
-        room.score = 0;
-        room.coinPts = 0;
-        room.coins = 0;
-        room.lives = MAX_LIVES;
-        room.level = 1;
-        room.x = 0.5;
-        room.v = 0;
-        room.inv = 0;
-        room.off = 0;
-        room.obstacles.clear();
-        room.pickups.clear();
-        room.nextCarIn = 1.0;
-        room.nextCoinIn = 2.0;
-        room.status = "serve";
-        room.countdown = 1.4;
-        sendEvent(room, "start", null);
-        sendEvent(room, "level", "\"lvl\":1");
+    private static void toTv(Room room, String msg) {
+        WSConn tv = room.display;
+        if (tv != null) tv.send(msg);
     }
 
-    private double scrollSpeed(Room room) {
-        double ramp = Math.min(room.dist * 0.12, 350);
-        return 380 + room.v * 950 + ramp;
+    private static void toPhones(Room room, String msg) {
+        for (WSConn r : room.remotes) r.send(msg);
     }
 
-    private static double bikeX(Room room) {
-        return ROAD_X + room.x * ROAD_W;
+    private static void sayPeers(Room room) {
+        toTv(room, "{\"t\":\"peers\",\"n\":" + room.remotes.size() + "}");
     }
 
-    private void spawnCarWave(Room room) {
-        double levelBoost = Math.min(room.level - 1, 4) * 0.12;
-        int maxBlocked = room.level >= 4 ? 3 : 2;
-        Set<Integer> blocked = new HashSet<>();
-        int n = 1 + (Math.random() < 0.55 + levelBoost ? 1 : 0) + (room.level >= 3 && Math.random() < 0.35 ? 1 : 0);
-        for (int i = 0; i < Math.min(n, maxBlocked); i++) {
-            int lane;
-            do { lane = (int) (Math.random() * LANES); } while (blocked.contains(lane));
-            blocked.add(lane);
-            boolean truck = room.level >= 2 && Math.random() < 0.18;
-            Obstacle o = new Obstacle();
-            o.x = laneCenter(lane);
-            o.y = -220;
-            o.w = truck ? 140 : 120;
-            o.h = truck ? 320 : 210;
-            o.own = 30 + Math.random() * 90 + room.level * 12;
-            o.c = (int) (Math.random() * 6);
-            room.obstacles.add(o);
-        }
-    }
-
-    private void spawnCoin(Room room) {
-        Pickup c = new Pickup();
-        c.x = laneCenter((int) (Math.random() * LANES));
-        c.y = -80;
-        room.pickups.add(c);
-    }
-
-    private void step(Room room, double dt) {
-        room.x += (clamp(room.target, 0, 1) - room.x) * Math.min(1, 9 * dt);
-        double xMin = (BIKE_W / 2.0 + 8) / ROAD_W;
-        room.x = clamp(room.x, xMin, 1 - xMin);
-        room.v += (clamp(room.vTarget, 0, 1) - room.v) * Math.min(1, 2.2 * dt);
-
-        if ("serve".equals(room.status)) {
-            room.countdown -= dt;
-            if (room.countdown <= 0) room.status = "play";
-            return;
-        }
-        if (!"play".equals(room.status)) return;
-
-        double scroll = scrollSpeed(room);
-        room.dist += scroll * dt;
-        room.off += scroll * dt;
-        if (room.inv > 0) room.inv -= dt;
-
-        int newLevel = Math.min(1 + (int) (room.dist / LEVEL_STEP), MAX_LEVEL);
-        if (newLevel != room.level) {
-            room.level = newLevel;
-            sendEvent(room, "level", "\"lvl\":" + newLevel);
-        }
-
-        room.nextCarIn -= dt * (0.8 + room.v * 0.6 + (room.level - 1) * 0.15);
-        if (room.nextCarIn <= 0) {
-            spawnCarWave(room);
-            double gap = 900.0 / scroll;
-            room.nextCarIn = clamp(gap * (0.75 + Math.random() * 0.7), 0.4, 1.6);
-        }
-        room.nextCoinIn -= dt;
-        if (room.nextCoinIn <= 0) {
-            if (Math.random() < 0.65) spawnCoin(room);
-            room.nextCoinIn = 1.6 + Math.random() * 3.5;
-        }
-
-        for (int i = room.obstacles.size() - 1; i >= 0; i--) {
-            Obstacle o = room.obstacles.get(i);
-            o.y += (scroll * 0.5 + o.own) * dt;
-            if (o.y - o.h > H) room.obstacles.remove(i);
-        }
-        double bx = bikeX(room);
-        for (int i = room.pickups.size() - 1; i >= 0; i--) {
-            Pickup c = room.pickups.get(i);
-            c.y += scroll * dt;
-            if (c.y - COIN_R > H) {
-                room.pickups.remove(i);
-                continue;
-            }
-            if (Math.abs(c.x - bx) < COIN_R + BIKE_W / 2.0 && Math.abs(c.y - BIKE_Y) < COIN_R + BIKE_H / 2.0) {
-                room.pickups.remove(i);
-                room.coins += 1;
-                room.coinPts += COIN_PTS;
-                sendEvent(room, "coin", "\"x\":" + Math.round(c.x) + ",\"y\":" + Math.round(c.y)
-                        + ",\"pts\":" + COIN_PTS + ",\"total\":" + room.coinPts);
-            }
-        }
-
-        room.score = (int) (room.dist / 12) + room.coinPts;
-
-        if (room.inv <= 0) {
-            for (int i = room.obstacles.size() - 1; i >= 0; i--) {
-                Obstacle o = room.obstacles.get(i);
-                if (Math.abs(o.x - bx) < o.w / 2.0 + BIKE_W / 2.0 - 10 &&
-                        Math.abs(o.y - BIKE_Y) < o.h / 2.0 + BIKE_H / 2.0 - 12) {
-                    room.obstacles.remove(i);
-                    room.lives -= 1;
-                    room.inv = INVINCIBLE_S;
-                    sendEvent(room, "crash", "\"x\":" + Math.round(o.x) + ",\"y\":" + Math.round(o.y)
-                            + ",\"lives\":" + room.lives);
-                    if (room.lives <= 0) {
-                        room.status = "over";
-                        if (room.score > room.best) room.best = room.score;
-                        sendEvent(room, "over", "\"score\":" + room.score + ",\"best\":" + room.best);
-                    }
-                    break;
-                }
-            }
-        }
-    }
-
-    private String stateMsg(Room r) {
-        StringBuilder sb = new StringBuilder();
-        sb.append("{\"t\":\"s\",\"st\":\"").append(r.status).append("\",\"sc\":").append(r.score)
-          .append(",\"lv\":").append(r.lives).append(",\"lvl\":").append(r.level)
-          .append(",\"sp\":").append(fmt(r.v, 3)).append(",\"x\":").append(fmt(r.x, 4))
-          .append(",\"lean\":").append(fmt(clamp((clamp(r.target, 0, 1) - r.x) * 6, -1, 1), 3))
-          .append(",\"off\":").append(Math.round(r.off % 280))
-          .append(",\"cd\":").append(fmt(r.countdown, 2))
-          .append(",\"best\":").append(r.best)
-          .append(",\"inv\":").append(fmt(Math.max(r.inv, 0), 2))
-          .append(",\"coins\":").append(r.coins)
-          .append(",\"obs\":[");
-        for (int i = 0; i < r.obstacles.size(); i++) {
-            Obstacle o = r.obstacles.get(i);
-            if (i > 0) sb.append(',');
-            sb.append('[').append(Math.round(o.x)).append(',').append(Math.round(o.y)).append(',')
-              .append(o.w).append(',').append(o.h).append(',').append(o.c).append(']');
-        }
-        sb.append("],\"pk\":[");
-        for (int i = 0; i < r.pickups.size(); i++) {
-            Pickup c = r.pickups.get(i);
-            if (i > 0) sb.append(',');
-            sb.append('[').append(Math.round(c.x)).append(',').append(Math.round(c.y)).append(']');
-        }
-        sb.append("]}");
-        return sb.toString();
-    }
-
-    private static String fmt(double v, int digits) {
-        return String.format(Locale.US, "%." + digits + "f", v);
-    }
-
-    private void sendTo(Room room, String msg) {
-        if (room.display != null && !room.display.closed) room.display.send(msg);
-        for (WSConn r : room.remotes) {
-            if (!r.closed) r.send(msg);
-        }
-    }
-
-    private void sendEvent(Room room, String k, String extraJson) {
-        sendTo(room, "{\"t\":\"e\",\"k\":\"" + k + "\"" + (extraJson == null ? "" : "," + extraJson) + "}");
-    }
-
-    private void tickAll() {
+    private void dropOldRooms() {
         long now = System.currentTimeMillis();
         for (Room room : rooms.values()) {
-            synchronized (room) {
-                step(room, TICK_MS / 1000.0);
-                sendTo(room, stateMsg(room));
-            }
-            if (room.display == null && room.remotes.isEmpty() && room.deadAt > 0 && now - room.deadAt > ROOM_TTL_MS) {
-                rooms.remove(room.code);
-            }
+            if (room.display == null && room.remotes.isEmpty() && now - room.deadAt > ROOM_TTL_MS) rooms.remove(room.code);
         }
     }
 

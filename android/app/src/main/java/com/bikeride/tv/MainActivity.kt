@@ -8,8 +8,6 @@ import android.hardware.SensorEventListener
 import android.hardware.SensorManager
 import android.net.wifi.WifiManager
 import android.os.Bundle
-import android.os.Handler
-import android.os.Looper
 import android.view.KeyEvent
 import android.view.Surface
 import android.view.WindowManager
@@ -44,61 +42,33 @@ class MainActivity : AppCompatActivity() {
     private var multicastLock: WifiManager.MulticastLock? = null
     private var sensorManager: SensorManager? = null
     private var lastTiltMs = 0L
-    private val accel = FloatArray(3)
-    private val rotVec = FloatArray(3)
-    private var hasAccel = false
-    private var hasRot = false
-    private var tiltFiltered = 0.0
-    private val mainHandler = Handler(Looper.getMainLooper())
-
-    // Tilt is computed in SCREEN space (rotation matrix remapped by the current
-    // display rotation), so tilting the phone left/right steers the bike left/right
-    // whether the phone is held portrait or landscape.
+    
+    // Sends the direction of gravity plus the display rotation to the page, which turns it into
+    // steering (public/tilt.js: one tested implementation for the app and for browsers).
     private val tiltListener = object : SensorEventListener {
         override fun onSensorChanged(e: SensorEvent) {
-            if (tvMode) return
-            when (e.sensor.type) {
-                Sensor.TYPE_ACCELEROMETER -> {
-                    System.arraycopy(e.values, 0, accel, 0, 3)
-                    hasAccel = true
-                }
-                Sensor.TYPE_ROTATION_VECTOR -> {
-                    val n = minOf(3, e.values.size)
-                    System.arraycopy(e.values, 0, rotVec, 0, n)
-                    hasRot = true
-                }
-            }
-            if (!hasAccel || !hasRot) return
             val now = System.currentTimeMillis()
-            if (now - lastTiltMs < 33) return
+            if (now - lastTiltMs < 20) return
             lastTiltMs = now
-
-            val r = FloatArray(9)
-            SensorManager.getRotationMatrixFromVector(r, rotVec)
-            val r2 = FloatArray(9)
-            val rotation = (getSystemService(Context.WINDOW_SERVICE) as? WindowManager)?.defaultDisplay?.rotation
-            when (rotation) {
-                Surface.ROTATION_90 -> SensorManager.remapCoordinateSystem(r, SensorManager.AXIS_Y, SensorManager.AXIS_MINUS_X, r2)
-                Surface.ROTATION_180 -> SensorManager.remapCoordinateSystem(r, SensorManager.AXIS_MINUS_X, SensorManager.AXIS_MINUS_Y, r2)
-                Surface.ROTATION_270 -> SensorManager.remapCoordinateSystem(r, SensorManager.AXIS_MINUS_Y, SensorManager.AXIS_X, r2)
-                else -> System.arraycopy(r, 0, r2, 0, 9)
+            @Suppress("DEPRECATION")
+            val angle = when (windowManager.defaultDisplay.rotation) {
+                Surface.ROTATION_90 -> 90
+                Surface.ROTATION_180 -> 180
+                Surface.ROTATION_270 -> 270
+                else -> 0
             }
-            // specific force in screen coordinates (x = screen right, y = screen top, z = out of screen)
-            val fx = r2[0] * accel[0] + r2[1] * accel[1] + r2[2] * accel[2]
-            val fy = r2[3] * accel[0] + r2[4] * accel[1] + r2[5] * accel[2]
-            val fz = r2[6] * accel[0] + r2[7] * accel[1] + r2[8] * accel[2]
-            // tilt right edge down -> positive (bike steers right)
-            val angle = Math.toDegrees(Math.atan2(-fx.toDouble(), Math.hypot(fy.toDouble(), fz.toDouble())))
-            tiltFiltered = tiltFiltered * 0.8 + angle * 0.2
-            val g = if (Math.abs(tiltFiltered) < 1.0) 0.0 else tiltFiltered
-            val js = String.format(Locale.US, "%.2f", g)
-            mainHandler.post {
-                webView.evaluateJavascript("window.__brTilt && window.__brTilt($js)", null)
-            }
+            val js = String.format(Locale.US, "window.__brGravity&&window.__brGravity(%.4f,%.4f,%.4f,%d)",
+                e.values[0], e.values[1], e.values[2], angle)
+            webView.evaluateJavascript(js, null)
         }
 
         override fun onAccuracyChanged(s: Sensor?, accuracy: Int) {}
     }
+
+    // TYPE_GRAVITY has hand movement already removed; the plain accelerometer is the fallback
+    private fun tiltSensor(): Sensor? =
+        sensorManager?.getDefaultSensor(Sensor.TYPE_GRAVITY)
+            ?: sensorManager?.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
 
     private fun assetSource() = MiniServer.AssetSource { path ->
         assets.open("web$path").use { it.readBytes() }
@@ -107,6 +77,8 @@ class MainActivity : AppCompatActivity() {
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // tilting never touches the screen, so without this the phone would go to sleep mid-ride
+        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         window.decorView.systemUiVisibility = (
             View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY or
                 View.SYSTEM_UI_FLAG_FULLSCREEN or
@@ -144,13 +116,13 @@ class MainActivity : AppCompatActivity() {
 
             @JavascriptInterface
             fun tiltSupported(): Boolean {
-                return !tvMode && sensorManager?.getDefaultSensor(Sensor.TYPE_ACCELEROMETER) != null
+                return !tvMode && tiltSensor() != null
             }
         }, "Android")
         webView.webViewClient = object : WebViewClient() {
             override fun onPageFinished(view: WebView?, url: String?) {
                 connectLoading.visibility = View.GONE
-                injectServerButton()
+                if (!tvMode) injectServerButton()
             }
 
             override fun onReceivedError(
@@ -166,14 +138,8 @@ class MainActivity : AppCompatActivity() {
         }
         webView.webChromeClient = WebChromeClient()
         webView.setOnKeyListener { _, keyCode, event ->
-            if (event.action == KeyEvent.ACTION_DOWN && keyCode == KeyEvent.KEYCODE_BACK) {
-                if (connectScreen.visibility == View.VISIBLE) {
-                    finish()
-                } else if (webView.canGoBack()) {
-                    webView.goBack()
-                } else {
-                    finish()
-                }
+            if (keyCode == KeyEvent.KEYCODE_BACK) {
+                if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) goBack()
                 true
             } else {
                 false
@@ -284,6 +250,19 @@ class MainActivity : AppCompatActivity() {
 
     // ---------- shared ----------
 
+    // Back pauses a ride first (easy to hit by accident while gripping the phone), then leaves
+    private fun goBack() {
+        if (connectScreen.visibility == View.VISIBLE) {
+            finish()
+            return
+        }
+        webView.evaluateJavascript("!!(window.__brBack && window.__brBack())") { handled ->
+            if (handled != "true") {
+                if (tvMode) finish() else showConnectScreen(null)
+            }
+        }
+    }
+
     private fun loadUrl(url: String) {
         connectScreen.visibility = View.GONE
         connectLoading.visibility = View.VISIBLE
@@ -310,7 +289,7 @@ class MainActivity : AppCompatActivity() {
               var b = document.createElement('button');
               b.textContent = '\\u2699';
               b.title = 'Change server address';
-              b.style.cssText = 'position:fixed;top:12px;right:12px;z-index:2147483647;' +
+              b.style.cssText = 'position:fixed;top:8px;right:max(12px,env(safe-area-inset-right));z-index:2147483647;' +
                 'width:44px;height:44px;border-radius:22px;border:1px solid rgba(34,211,238,.6);' +
                 'background:rgba(5,1,15,.75);color:#22d3ee;font-size:22px;cursor:pointer;';
               b.addEventListener('click', function (e) { e.preventDefault(); Android.changeServer(); });
@@ -338,16 +317,8 @@ class MainActivity : AppCompatActivity() {
     override fun onResume() {
         super.onResume()
         if (!tvMode) {
-            sensorManager?.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)?.let {
+            tiltSensor()?.let {
                 sensorManager?.registerListener(tiltListener, it, SensorManager.SENSOR_DELAY_GAME)
-            }
-            val rv = sensorManager?.getDefaultSensor(Sensor.TYPE_ROTATION_VECTOR)
-            if (rv != null) {
-                sensorManager?.registerListener(tiltListener, rv, SensorManager.SENSOR_DELAY_GAME)
-            } else {
-                // no rotation-vector sensor: zero quaternion -> identity matrix (portrait behaviour)
-                rotVec[0] = 0f; rotVec[1] = 0f; rotVec[2] = 0f
-                hasRot = true
             }
         }
         webView.onResume()

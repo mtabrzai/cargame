@@ -18,8 +18,8 @@ android {
     defaultConfig {
         minSdk 24
         targetSdk 34
-        versionCode 1
-        versionName "1.0"
+        versionCode 2
+        versionName "2.0"
     }
 
     // One project builds BOTH APKs:
@@ -43,7 +43,7 @@ android {
             resValue 'string', 'app_name', 'BR Remote'
             resValue 'string', 'default_url', ''
             resValue 'bool', 'tv_mode', 'false'
-            resValue 'string', 'connect_hint', 'Phone remote for the Fire TV bike game. Tap FIND TV to auto-discover the TV on this Wi-Fi, or enter its address (IP:8080), then CONNECT and enter the 4-letter room code shown on the TV. Hold the phone horizontally and tilt to steer.'
+            resValue 'string', 'connect_hint', 'Phone remote for the Fire TV bike game. Tap FIND TV to auto-discover the TV on this Wi-Fi, or enter its address (IP:8080), then CONNECT and enter the 4-letter room code shown on the TV. Hold the phone sideways and upright, like watching a movie, and turn it like a handlebar.'
         }
     }
 

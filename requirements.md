@@ -1,56 +1,52 @@
-# Bike Ride — Requirements
+# Bike Ride 3D: requirements
 
-A two-app bike game: the game screen runs on a **Fire TV**, the controller runs on a
-**mobile phone**, and both connect to each other **over Wi-Fi**.
+Every requirement has an ID. "Checked by" says how it is re-verified:
+**unit** = `test/unit.js`, **link** = `test/smoke.js`, **play** = `test/playtest.py` (real TV page + real phone page),
+**person** = needs a human with a real TV and phone. `test/coverage.js` fails if an ID has no matching test.
 
-## Functional requirements
+## The game
 
-### FR-1 — Fire TV game screen (App 1)
-- FR-1.1 The game is displayed fullscreen on the Fire TV (canvas, overscan-safe letterbox).
-- FR-1.2 A top-down **bike** rides up a vertically scrolling 4-lane road; the road,
-  lane dashes and roadside scroll with speed.
-- FR-1.3 The bike moves **left and right** across the road following the phone's tilt;
-  it leans into the steering direction.
-- FR-1.4 **Cars (and occasional trucks) spawn in lanes and drive toward the bike**;
-  hitting one costs a life (brief invincibility + blink afterwards).
-- FR-1.5 **Coins** spawn on the road; collecting one adds +25 points.
-- FR-1.6 Speed is controlled from the phone: hold **GAS** to accelerate, **BRAKE** to
-  de-accelerate, release both for cruise. Speed also ramps gently with distance.
-- FR-1.7 **3 lives**; score = distance + coin points; best score is remembered; game over
-  after 3 crashes, restartable from the phone.
-- FR-1.8 Difficulty **levels** (every 1500 px of distance, max 5): traffic spawns faster.
-- FR-1.9 The TV lobby shows a **4-letter room code** (with a NEW CODE button); countdown
-  and game-over screens; crash particles, screen shake, popup text.
-- FR-1.10 The Fire TV remote D-pad works as a fallback (arrow keys steer, Space starts).
+| ID | Requirement | Checked by |
+|---|---|---|
+| G1 | It is a **bike** game in real 3D, seen from behind the bike | play |
+| G2 | Four tracks to choose from: Mountain Road, Neon City, Desert Canyon, Tropical Coast | unit, play |
+| G3 | Lots of curves: at least 15 bends on every track | unit |
+| G4 | Bends push the bike outwards, so the player has to steer through them | unit |
+| G5 | Each track has its own obstacles, still and moving (rocks, goats, camels, giant crabs, traffic...) | unit |
+| G6 | Helpful items: coins, boost pads, jump ramps, shields, coin magnets | unit |
+| G7 | Every track can be finished without crashing, and never blocks all lanes at once | unit |
+| G8 | A finish line, with time, coins, crashes and 1 to 3 stars | unit, play |
+| G9 | A crash costs time, then the bike gets back up with a short safe period | unit |
+| G10 | The bike speeds up by itself; the only pedal is the brake | unit, play |
+| G11 | Best time and stars are remembered on the TV | play |
 
-### FR-2 — Mobile remote (App 2)
-- FR-2.1 The phone app connects to the Fire TV game **over Wi-Fi** by entering the
-  4-letter room code shown on the TV (FIND TV button auto-discovers the TV on the LAN).
-- FR-2.2 **Tilt to steer:** hold the phone horizontally, tilt left/right to move the bike
-  left/right; hold it straight to go straight. The tilt signal is low-pass filtered with
-  a deadzone (both natively in the APK and in the web page), so hand shake does not move
-  the bike.
-- FR-2.3 **GAS / BRAKE buttons** (hold) accelerate / de-accelerate; cruise when neither
-  is held. Small ◀ ▶ buttons nudge the bike as a non-tilt fallback.
-- FR-2.4 **START / RESTART** button on the phone.
-- FR-2.5 Live status on the phone: room code, score, lives, speed %, game state, and a
-  steering indicator showing the bike's position.
-- FR-2.6 Haptic (vibration) feedback on crash / coin / game over.
+## Holding the phone
 
-### FR-3 — Connectivity / platform
-- FR-3.1 Both apps connect through the game server on the same Wi-Fi (WebSocket). The
-  Fire TV APK runs the server **in-process**, so no laptop is needed; a standalone
-  `node server.js` also works and the same web pages run against it.
-- FR-3.2 Each app is deliverable as a **web page** (browser / PWA) **and as an installable
-  APK** (Android TV wrapper for the Fire TV, Android wrapper for the phone).
+People hold the phone sideways and **upright, like watching a movie**, with both hands, and look at the TV.
 
-## Non-functional requirements
+| ID | Requirement | Checked by |
+|---|---|---|
+| H1 | Turning the phone left steers left, turning it right steers right | unit, play |
+| H2 | Works upright, leaned back, or nearly flat, and either way round (charging port left or right) | unit |
+| H3 | Turning your body or leaning the phone forward/back does not steer | unit |
+| H4 | A shaky hand does not wobble the bike | unit |
+| H5 | A quick turn is felt within 0.1 second | unit |
+| H6 | "Straight" is set to how the player holds the phone at GO, and can be reset with one button | unit, play |
+| H7 | A comfortable wrist turn (30 degrees) gives full steering | unit |
+| H8 | Brake works with either thumb, is big enough to hit without looking, and sits in from the edge so gripping does not press it | play |
+| H9 | The phone vibrates for crashes, coins, jumps and the start, and never goes to sleep mid-ride | person |
+| H10 | Feels natural for a whole ride: no arm strain, no fighting the bike | person |
 
-- NFR-1 Zero-dependency server (Node.js >= 18, no `npm install` needed).
-- NFR-2 Game simulation runs server-side at 60 fps; clients only render / send input.
-- NFR-3 Display scales to any TV resolution and is overscan-safe.
-- NFR-4 LAN-only by default; the room code is the only pairing secret; cleartext HTTP
-  is confined to the local network.
-- NFR-5 `npm test` runs an end-to-end smoke test (server + fake display + fake remote
-  over real WebSockets) covering pairing, steering, speed, traffic, crash/lives,
-  game over and restart.
+## TV, sound and connection
+
+| ID | Requirement | Checked by |
+|---|---|---|
+| T1 | Upcoming bends are announced on screen and by roadside arrow boards | play |
+| T2 | Engine, wind, skid, coin, crash, boost, countdown and finish sounds, plus music for each track; can be muted from the phone | play |
+| T3 | Phone pairs with the TV over Wi-Fi using the 4-letter code; a wrong code gives a clear message | link, play |
+| T4 | If the phone drops out mid-ride the game pauses; it reconnects by itself | link, play |
+| T5 | Playable with the Fire TV remote alone | play |
+| T6 | Works without internet: nothing is loaded from outside | link |
+| T7 | The Node server and the server inside the Fire TV app behave the same | link |
+| T8 | Smooth on a real Fire TV Stick (picture detail drops automatically if needed) | person |
+| T9 | Sound is clear and well balanced on real TV speakers | person |

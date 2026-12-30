@@ -3,48 +3,52 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
-  <meta name="theme-color" content="#0b0f14">
-  <title>Bike Ride — Remote</title>
+  <meta name="theme-color" content="#0d1322">
+  <title>Bike Ride — Handlebar</title>
   <link rel="stylesheet" href="style.css">
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" href="data:,">
 </head>
 <body class="remote">
+  <section id="connect-screen">
+    <h1>Bike Ride <em>3D</em></h1>
+    <p>Enter the code shown on your TV</p>
+    <input id="code-input" maxlength="4" autocomplete="off" autocapitalize="characters" autocorrect="off" spellcheck="false" placeholder="····" aria-label="Code from the TV">
+    <button id="join-btn" class="go">Connect</button>
+    <div id="conn-error" role="alert"></div>
+  </section>
 
-  <div id="connect-screen" class="screen">
-    <h1 class="logo">BIKE RIDE</h1>
-    <p class="subtitle">Enter the 4-letter room code shown on your Fire TV</p>
-    <input id="code-input" maxlength="4" inputmode="text" autocomplete="off"
-           autocapitalize="characters" autocorrect="off" spellcheck="false" placeholder="····">
-    <button id="join-btn" class="btn">CONNECT</button>
-    <div id="conn-error"></div>
-  </div>
-
-  <div id="play-screen" class="screen" hidden>
-    <div id="hud">
-      <span class="room" id="r-room">····</span>
-      <span class="score" id="r-score">0</span>
-      <span class="lives" id="r-lives">♥♥♥</span>
-      <span class="spd" id="r-spd">0%</span>
+  <section id="menu-screen" hidden>
+    <div id="result-line" hidden></div>
+    <div id="tracks"></div>
+    <div class="row">
+      <button id="menu-mute" class="ghost">Sound on</button>
+      <button id="start-btn" class="go">START</button>
     </div>
-    <div id="remote-status">Hold the phone horizontally and tilt left/right to steer.</div>
-    <div id="track"><div id="bike-ind">🏍</div></div>
-    <div class="controls">
-      <div class="speed-row">
-        <button id="brake-btn" class="btn">▼ BRAKE</button>
-        <button id="gas-btn" class="btn">▲ GAS</button>
-      </div>
-      <div class="move-row">
-        <button id="left-btn" class="btn secondary">◀</button>
-        <button id="tilt-btn" class="btn secondary">Enable tilt</button>
-        <button id="right-btn" class="btn secondary">▶</button>
-      </div>
-      <button id="start-btn" class="btn">START</button>
-      <p class="hint">Tilt the phone left/right to steer the bike — hold it straight to go straight.
-      Hold GAS to accelerate, BRAKE to slow down. The ◀ ▶ buttons nudge the bike when tilt is off.</p>
-    </div>
-  </div>
+    <p id="hold-tip">Hold the phone sideways and upright, like watching a movie. Turn it like a handlebar.</p>
+  </section>
 
+  <section id="ride-screen" hidden>
+    <button class="pad left" data-brake>BRAKE</button>
+    <div class="mid">
+      <div class="stats"><b id="r-speed">0</b><span>km/h</span></div>
+      <div id="wheel"><i></i></div>
+      <div id="ride-msg">Look at the TV</div>
+      <div id="arrows" hidden><button id="left-btn">◀</button><button id="right-btn">▶</button></div>
+      <div class="row small"><button id="center-btn" class="ghost">Set straight</button><button id="pause-btn" class="ghost">Pause</button></div>
+      <div class="progress"><i id="r-prog"></i></div>
+    </div>
+    <button class="pad right" data-brake>BRAKE</button>
+    <div id="pause-panel" hidden>
+      <h2>Paused</h2>
+      <button id="resume-btn" class="go">RESUME</button>
+      <div class="row"><button id="restart-btn" class="ghost">Start again</button><button id="tracks-btn" class="ghost">Choose track</button><button id="pause-mute" class="ghost">Sound on</button></div>
+    </div>
+  </section>
+
+  <div id="rotate"><b>Turn your phone sideways</b><span>Hold it like you are watching a movie</span></div>
+  <script src="tilt.js"></script>
+  <script src="tracks.js"></script>
   <script src="remote.js"></script>
 </body>
 </html>

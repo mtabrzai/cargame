@@ -1,424 +1,182 @@
 'use strict';
-
+// TV side: menu, ride, HUD, results. The game runs here; the phone sends steering and brake.
 (() => {
-  const W = 1920;
-  const H = 1080;
-  const ROAD_X = 510;
-  const ROAD_W = 900;
-  const LANES = 4;
-  const LANE_W = ROAD_W / LANES;
-  const BIKE_Y = H - 170;
+  const $ = (id) => document.getElementById(id), TR = window.BRTracks, SIM = window.BRSim;
+  const q = new URLSearchParams(location.search);
+  const sound = new window.BRSound(), stage = new window.BRScene.Stage($('game'));
+  let mode = 'lobby', sel = 0, track = null, ride = null, demo = null, ws = null, room = '', ip = '', peers = 0, usedPhone = false;
+  let last = 0, sentAt = 0, inputAt = 0, resume = 0, popT = 0, resultInfo = null, loadTimer = 0;
+  const keys = {};
+  const store = { get(k) { try { return localStorage.getItem(k); } catch (e) { return null; } }, set(k, v) { try { localStorage.setItem(k, v); } catch (e) { /* private mode */ } } };
+  const fmt = (t) => Math.floor(t / 60) + ':' + ('0' + (t % 60).toFixed(1)).slice(-4);
+  const best = (id) => { const v = parseFloat(store.get('best3d.' + id)); return isFinite(v) ? v : null; };
+  const starsOf = (id) => parseInt(store.get('stars3d.' + id) || '0', 10);
 
-  const canvas = document.getElementById('game');
-  const ctx = canvas.getContext('2d');
-  const statusEl = document.getElementById('status');
-  const newRoomBtn = document.getElementById('newroom');
+  // ---------- track loading ----------
+  function load(i, then) {
+    clearTimeout(loadTimer);
+    if (track && track.index === i) { if (then) then(); return; }
+    $('loading').classList.add('on');
+    loadTimer = setTimeout(() => {                            // let the "building" text paint first
+      track = TR.build(i); stage.setTrack(track); newDemo(); drawMapBase(); last = 0;
+      $('loading').classList.remove('on'); if (then) then();
+    }, 60);
+  }
+  function newDemo() { demo = new SIM.Ride(track); demo.count = 0.01; demo.safe = 1e9; }
 
-  const CAR_COLORS = ['#ef4444', '#3b82f6', '#f59e0b', '#a855f7', '#e2e8f0', '#22c55e'];
+  function show() {
+    $('lobby').hidden = mode !== 'lobby'; $('hud').hidden = mode !== 'ride'; $('result').hidden = mode !== 'result'; $('paused').hidden = mode !== 'paused';
+    if (mode === 'lobby') renderLobby();
+  }
+  function renderLobby() {
+    $('cards').innerHTML = TR.DEFS.map((d, i) => `<div class="card ${d.id}${i === sel ? ' on' : ''}"><div class="art"></div><h3>${d.name}</h3><p>${d.tag}</p><div class="meta"><span>${'★'.repeat(starsOf(d.id))}${'☆'.repeat(3 - starsOf(d.id))}</span><span>${best(d.id) ? fmt(best(d.id)) : ['Easy', 'Medium', 'Hard'][d.level - 1]}</span></div></div>`).join('');
+    $('code').textContent = room || '····';
+    $('pairtext').textContent = peers ? 'Phone connected. Choose a track, then press START on the phone.'
+      : 'Open the BR Remote app on your phone' + (ip ? ` (TV address ${ip}:${location.port || 80})` : '') + ' and enter this code.';
+    $('pair').classList.toggle('ok', peers > 0);
+  }
+  function choose(i) {
+    if (mode !== 'lobby' && mode !== 'result') return;
+    sel = ((i % 4) + 4) % 4; mode = 'lobby'; sound.event({ k: 'pick' }); show(); sound.playSong(TR.DEFS[sel].id);
+    clearTimeout(loadTimer); loadTimer = setTimeout(() => load(sel), 350); push(true);
+  }
+  function start() {
+    sound.unlock(); usedPhone = false;
+    load(sel, () => { ride = new SIM.Ride(track); resultInfo = null; mode = 'ride'; resume = 0; sound.playSong(track.id); stage.camD = 0; show(); push(true); });
+  }
+  function pause(why) {
+    if (mode !== 'ride' || ride.status === 'finish') return;
+    mode = 'paused'; $('pausetext').textContent = why || 'Press RESUME on your phone, or OK on the TV remote'; show(); push(true);
+  }
+  function unpause() { if (mode !== 'paused') return; mode = 'ride'; resume = 1.8; show(); push(true); }
+  function toLobby() { mode = 'lobby'; ride = null; newDemo(); show(); push(true); }
 
-  let ws = null;
-  let roomCode = new URLSearchParams(location.search).get('room') || '';
-  let lanIp = null;
-  let st = null;
-  let lastMsgAt = 0;
-  let localTarget = 0.5;
-  let lastLocalInputAt = 0;
-  let shake = 0;
-  const particles = [];
-  const popups = [];
-
-  function randomCode() {
-    const A = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
-    return Array.from({ length: 4 }, () => A[Math.floor(Math.random() * A.length)]).join('');
+  function finished() {
+    const T = track, prev = best(T.id), record = !prev || ride.time < prev;
+    if (record) store.set('best3d.' + T.id, ride.time.toFixed(2));
+    if (ride.stars > starsOf(T.id)) store.set('stars3d.' + T.id, ride.stars);
+    resultInfo = { stars: ride.stars, time: ride.time, coins: ride.coins, total: T.coinTotal, crashes: ride.crashes, record };
+    $('stars').innerHTML = [1, 2, 3].map((n) => `<i class="${n <= ride.stars ? 'on' : ''}" style="animation-delay:${n * 0.25}s">★</i>`).join('');
+    const need = Math.ceil(T.coinTotal * 0.6);
+    $('rows').innerHTML = [['Time', fmt(ride.time) + (record ? ' — new best!' : '')], [(ride.onTime ? '★ ' : '☆ ') + 'Beat ' + fmt(T.def.parS), ride.onTime ? 'Yes' : 'Not yet'],
+      [(ride.rich ? '★ ' : '☆ ') + `Collect ${need} coins`, `${ride.coins} of ${T.coinTotal}`], ['Crashes', ride.crashes]].map((r) => `<tr><td>${r[0]}</td><td>${r[1]}</td></tr>`).join('');
+    setTimeout(() => { if (ride && ride.status === 'finish' && mode === 'ride') { mode = 'result'; show(); push(true); } }, 2600);
   }
 
-  newRoomBtn.addEventListener('click', () => {
-    location.search = '?room=' + randomCode();
-  });
-
-  function connect() {
-    const proto = location.protocol === 'https:' ? 'wss' : 'ws';
-    ws = new WebSocket(`${proto}://${location.host}/ws`);
-    ws.onopen = () => {
-      ws.send(JSON.stringify({ t: 'hello', role: 'display', room: roomCode }));
-    };
-    ws.onmessage = (ev) => {
-      let m;
-      try { m = JSON.parse(ev.data); } catch { return; }
-      onMsg(m);
-    };
-    ws.onclose = () => {
-      statusEl.hidden = false;
-      statusEl.textContent = 'Disconnected — reload the page.';
-      newRoomBtn.hidden = false;
-      setTimeout(connect, 1500);
-    };
-    ws.onerror = () => { try { ws.close(); } catch { /* ignore */ } };
+  // ---------- phone link ----------
+  function send(o) { if (ws && ws.readyState === 1) ws.send(JSON.stringify(o)); }
+  function connect(code) {
+    ws = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/ws');
+    ws.onopen = () => send({ t: 'hello', role: 'display', room: code || '' });
+    ws.onmessage = (ev) => { let m; try { m = JSON.parse(ev.data); } catch (e) { return; } onMsg(m); };
+    const mine = ws; ws.onclose = () => { if (ws === mine) setTimeout(() => connect(room), 1200); };
   }
-
-  function send(obj) {
-    if (ws && ws.readyState === 1) ws.send(JSON.stringify(obj));
-  }
-
   function onMsg(m) {
-    lastMsgAt = performance.now();
-    if (m.t === 'welcome') {
-      roomCode = m.room;
-      lanIp = m.ip || null;
-      history.replaceState(null, '', '?room=' + roomCode);
-      statusEl.hidden = true;
-      newRoomBtn.hidden = false;
-    } else if (m.t === 's') {
-      st = m;
-      if (performance.now() - lastLocalInputAt > 2000) localTarget = m.x;
-    } else if (m.t === 'e') {
-      onEvent(m);
+    if (m.t === 'welcome') { room = m.room; ip = m.ip || ''; if (mode === 'lobby') renderLobby(); push(true); }
+    else if (m.t === 'peers') {
+      const lost = m.n < peers; peers = m.n;
+      if (lost && !peers && usedPhone) { pause(); $('pausetext').textContent = 'Phone disconnected. Reopen BR Remote to carry on, or press OK on the TV remote.'; }
+      if (mode === 'lobby') renderLobby(); push(true);
+    } else if (m.t === 'i') {
+      inputAt = performance.now(); usedPhone = true;
+      if (ride) { ride.steer = Math.max(-1, Math.min(1, +m.x || 0)); ride.brake = !!m.b; }
+    } else if (m.t === 'a') {
+      if (m.a === 'start' && (mode === 'lobby' || mode === 'result')) start();
+      else if (m.a === 'restart' && mode !== 'lobby') start();
+      else if (m.a === 'track') choose(+m.n || 0);
+      else if (m.a === 'pause') pause(); else if (m.a === 'resume') unpause();
+      else if (m.a === 'lobby' && mode !== 'lobby') toLobby();
+      else if (m.a === 'mute') { sound.unlock(); sound.setMuted(!sound.muted); store.set('mute', sound.muted ? '1' : ''); push(true); }
     }
   }
-
-  function onEvent(m) {
-    if (m.k === 'crash') {
-      shake = 0.45;
-      burst(m.x, m.y, 34, ['#f97316', '#ef4444', '#fbbf24', '#e2e8f0']);
-      popups.push({ x: m.x, y: m.y - 60, text: 'CRASH!', color: '#ef4444', t: 1.2 });
-      if (navigator.vibrate) navigator.vibrate(60);
-    } else if (m.k === 'coin') {
-      burst(m.x, m.y, 14, ['#fde047', '#facc15', '#fff7cc']);
-      popups.push({ x: m.x, y: m.y - 50, text: `+${m.pts}`, color: '#facc15', t: 0.8 });
-      if (navigator.vibrate) navigator.vibrate(12);
-    } else if (m.k === 'level') {
-      popups.push({ x: W / 2, y: H / 2 - 120, text: `LEVEL ${m.lvl}`, color: '#a3e635', t: 1.4 });
-    } else if (m.k === 'over') {
-      shake = 0.6;
-      burst(W / 2, BIKE_Y, 50, ['#f97316', '#ef4444', '#fbbf24']);
-    }
+  function push(force) {
+    const now = performance.now(); if (!force && now - sentAt < 100) return; sentAt = now;
+    const r = ride, s = { t: 's', st: mode, tr: sel, mu: sound.muted ? 1 : 0 };
+    if (r && mode !== 'lobby') Object.assign(s, { ph: r.status, sp: Math.round(r.v * 3.6), tm: +r.time.toFixed(1), c: r.coins, pr: +Math.min(1, r.s / track.L).toFixed(3), dn: r.down > 0 ? 1 : 0 });
+    if (mode === 'result' && resultInfo) s.res = resultInfo;
+    send(s);
   }
 
-  function burst(x, y, n, colors) {
-    for (let i = 0; i < n; i++) {
-      const a = Math.random() * Math.PI * 2;
-      const sp = 120 + Math.random() * 520;
-      particles.push({
-        x, y,
-        vx: Math.cos(a) * sp,
-        vy: Math.sin(a) * sp,
-        life: 0.5 + Math.random() * 0.7,
-        max: 1.2,
-        color: colors[Math.floor(Math.random() * colors.length)],
-        r: 3 + Math.random() * 7,
-      });
-    }
-  }
-
-  window.addEventListener('keydown', (e) => {
-    if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
-      lastLocalInputAt = performance.now();
-      localTarget = Math.min(1, Math.max(0, localTarget + (e.key === 'ArrowRight' ? 0.06 : -0.06)));
-      send({ t: 'i', x: localTarget });
-    } else if (e.key === ' ' || e.key === 'Enter') {
-      send({ t: 'a', a: st && (st.st === 'lobby' || st.st === 'over') ? 'start' : 'restart' });
-    }
+  // ---------- TV remote / keyboard ----------
+  addEventListener('keydown', (e) => {
+    sound.unlock(); const k = e.key, ok = k === 'Enter' || k === ' ';
+    if (['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', ' ', 'Enter'].includes(k)) e.preventDefault();
+    if (e.repeat) return; keys[k] = true;
+    if (mode === 'lobby') { if (k === 'ArrowLeft') choose(sel - 1); else if (k === 'ArrowRight') choose(sel + 1); else if (ok) start(); else if (k === 'ArrowUp') { const old = ws; ws = null; if (old) old.close(); room = ''; peers = 0; connect(''); } }
+    else if (mode === 'result') { if (ok) start(); else if (k === 'ArrowLeft' || k === 'ArrowRight' || k === 'Escape') toLobby(); }
+    else if (mode === 'paused') { if (ok) unpause(); else if (k === 'Escape') toLobby(); }
+    else if (k === 'Escape' || ok) pause();
+    if (k === 'm') onMsg({ t: 'a', a: 'mute' });
   });
+  addEventListener('keyup', (e) => { keys[e.key] = false; });
+  addEventListener('pointerdown', () => sound.unlock());
+  addEventListener('resize', () => stage.resize());
+  document.addEventListener('visibilitychange', () => { if (document.hidden) { pause(); if (sound.ctx) sound.ctx.suspend(); } else if (sound.ctx) sound.ctx.resume(); });
+  window.__brBack = () => { if (mode === 'ride') { pause(); return true; } if (mode === 'paused' || mode === 'result') { toLobby(); return true; } return false; };
 
-  function resize() {
-    canvas.width = window.innerWidth;
-    canvas.height = window.innerHeight;
+  // ---------- HUD ----------
+  let mapFit = null, mapBase = null;
+  function drawMapBase() {
+    const T = track; let x0 = 1e9, x1 = -1e9, z0 = 1e9, z1 = -1e9; const n = Math.floor(T.L / T.DS);
+    for (let i = 0; i <= n; i++) { x0 = Math.min(x0, T.X[i]); x1 = Math.max(x1, T.X[i]); z0 = Math.min(z0, T.Z[i]); z1 = Math.max(z1, T.Z[i]); }
+    const k = 220 / Math.max(x1 - x0, z1 - z0); mapFit = (i) => [130 + (T.X[i] - (x0 + x1) / 2) * k, 130 + (T.Z[i] - (z0 + z1) / 2) * k];
+    mapBase = document.createElement('canvas'); mapBase.width = mapBase.height = 260; const g = mapBase.getContext('2d'); g.lineJoin = 'round';
+    for (const [w, c] of [[11, 'rgba(8,12,24,.75)'], [5, '#fff']]) { g.beginPath(); for (let i = 0; i <= n; i += 4) g.lineTo(...mapFit(i)); g.lineWidth = w; g.strokeStyle = c; g.stroke(); }
+    const f = mapFit(n); g.fillStyle = '#e23a2e'; g.fillRect(f[0] - 6, f[1] - 6, 12, 12);
   }
-  window.addEventListener('resize', resize);
-  resize();
-
-  function rr(x, y, w, h, r) {
-    ctx.beginPath();
-    ctx.moveTo(x + r, y);
-    ctx.arcTo(x + w, y, x + w, y + h, r);
-    ctx.arcTo(x + w, y + h, x, y + h, r);
-    ctx.arcTo(x, y + h, x, y, r);
-    ctx.arcTo(x, y, x + w, y, r);
-    ctx.closePath();
+  let hudT = 0;
+  function hud(dt) {
+    const r = ride, T = track; $('steerbar').firstElementChild.style.transform = `translateX(${(r.steer * 50).toFixed(1)}%)`;
+    $('rush').style.opacity = r.boost > 0 ? 1 : 0;
+    if ((hudT += dt) < 0.08) return; hudT = 0;
+    $('time').textContent = fmt(r.time); $('par').textContent = 'Star time ' + fmt(T.def.parS); $('coins').textContent = `${r.coins}/${T.coinTotal}`; $('speed').textContent = Math.round(r.v * 3.6);
+    const p = Math.min(1, r.s / T.L); $('fill').style.transform = `scaleX(${p})`; $('dot').style.left = p * 100 + '%';
+    let bend = 0; for (let s = r.s + 28; s < r.s + 75; s += 6) { const k = T.curv(s); if (Math.abs(k) > Math.abs(bend)) bend = k; }
+    const hard = Math.abs(bend) > 0.0195, b = $('bend'), on = Math.abs(bend) > 0.009 && r.status === 'ride';
+    b.className = on ? (hard ? 'on hard' : 'on') : ''; if (on) b.textContent = (bend > 0 ? '❯❯' : '❮❮') + (hard ? ' sharp' : '');
+    $('b-shield').className = r.shield ? 'on' : ''; $('b-magnet').className = r.magnet > 0 ? 'on' : ''; $('b-boost').className = r.boost > 0 ? 'on' : '';
+    const g = $('map').getContext('2d'); g.clearRect(0, 0, 260, 260); g.drawImage(mapBase, 0, 0); const m = mapFit(Math.min(T.n - 1, Math.round(r.s / T.DS)));
+    g.beginPath(); g.arc(m[0], m[1], 10, 0, 7); g.fillStyle = '#ffd02e'; g.fill(); g.lineWidth = 3; g.strokeStyle = '#111'; g.stroke();
   }
+  const HIT = { rock: 'Rock!', log: 'Log!', boulder: 'Rolling boulder!', goat: 'Mind the goat!', camel: 'Camel crossing!', crab: 'Crab attack!', ball: 'Beach ball!', drone: 'Drone!', tumbleweed: 'Tumbleweed!' };
+  const POP = { shield: 'Shield on', magnet: 'Coin magnet', boost: 'Boost!', ramp: 'Jump!', slip: 'Slippery!', block: 'Shield saved you' };
+  function pop(text, bad) { const e = $('pop'); e.textContent = text; e.className = ''; void e.offsetWidth; e.className = bad ? 'on bad' : 'on'; popT = 1.2; }
+  function big(text) { const e = $('big'); e.textContent = text; e.className = ''; void e.offsetWidth; e.className = 'on'; }
 
-  function drawBike(bx, lean, inv) {
-    if (inv > 0 && Math.floor(performance.now() / 90) % 2 === 0) ctx.globalAlpha = 0.35;
-    ctx.save();
-    ctx.translate(bx, BIKE_Y);
-    ctx.rotate(lean * 0.22);
-    ctx.shadowColor = '#a3e635';
-    ctx.shadowBlur = 22;
-    rr(-9, -66, 18, 46, 8);
-    ctx.fillStyle = '#111827';
-    ctx.fill();
-    rr(-9, 26, 18, 46, 8);
-    ctx.fill();
-    ctx.shadowBlur = 0;
-    rr(-19, -34, 38, 72, 12);
-    ctx.fillStyle = '#a3e635';
-    ctx.fill();
-    rr(-15, 30, 30, 26, 6);
-    ctx.fillStyle = '#14532d';
-    ctx.fill();
-    ctx.beginPath();
-    ctx.ellipse(0, -22, 12, 16, 0, 0, Math.PI * 2);
-    ctx.fillStyle = '#052e16';
-    ctx.fill();
-    rr(-14, -8, 28, 34, 8);
-    ctx.fillStyle = '#1f2937';
-    ctx.fill();
-    ctx.beginPath();
-    ctx.arc(0, -18, 13, 0, Math.PI * 2);
-    ctx.fillStyle = '#e2e8f0';
-    ctx.fill();
-    ctx.beginPath();
-    ctx.arc(0, -18, 13, -Math.PI * 0.35, Math.PI * 0.35);
-    ctx.fillStyle = '#0ea5e9';
-    ctx.fill();
-    ctx.restore();
-    ctx.globalAlpha = 1;
-  }
-
-  function drawCar(o) {
-    const x = o[0] - o[2] / 2;
-    const y = o[1] - o[3] / 2;
-    ctx.save();
-    ctx.shadowColor = 'rgba(0,0,0,0.5)';
-    ctx.shadowBlur = 12;
-    ctx.shadowOffsetY = 6;
-    rr(x, y, o[2], o[3], 22);
-    ctx.fillStyle = CAR_COLORS[o[4] % CAR_COLORS.length];
-    ctx.fill();
-    ctx.shadowColor = 'transparent';
-    rr(x + 10, y + o[3] * 0.28, o[2] - 20, o[3] * 0.2, 10);
-    ctx.fillStyle = 'rgba(15,23,42,0.85)';
-    ctx.fill();
-    rr(x + 10, y + o[3] - o[3] * 0.24, o[2] - 20, o[3] * 0.16, 10);
-    ctx.fillStyle = 'rgba(224,242,254,0.9)';
-    ctx.fill();
-    ctx.fillStyle = 'rgba(254,249,195,0.95)';
-    ctx.beginPath();
-    ctx.arc(x + 14, y + o[3] - 12, 7, 0, Math.PI * 2);
-    ctx.arc(x + o[2] - 14, y + o[3] - 12, 7, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.restore();
-  }
-
-  function drawCoin(c, t) {
-    const pulse = 1 + Math.sin(t / 180 + c[0]) * 0.08;
-    ctx.save();
-    ctx.translate(c[0], c[1]);
-    ctx.scale(pulse, pulse);
-    ctx.shadowColor = '#facc15';
-    ctx.shadowBlur = 18;
-    ctx.beginPath();
-    ctx.arc(0, 0, 30, 0, Math.PI * 2);
-    ctx.fillStyle = '#facc15';
-    ctx.fill();
-    ctx.shadowBlur = 0;
-    ctx.beginPath();
-    ctx.arc(0, 0, 20, 0, Math.PI * 2);
-    ctx.fillStyle = '#fde047';
-    ctx.fill();
-    ctx.fillStyle = '#a16207';
-    ctx.font = 'bold 26px system-ui';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText('$', 0, 1);
-    ctx.restore();
-  }
-
-  let lastT = performance.now();
-  function frame() {
-    const now = performance.now();
-    const dt = Math.min(0.05, (now - lastT) / 1000);
-    lastT = now;
-
-    if (shake > 0) shake = Math.max(0, shake - dt);
-
-    const s = Math.min(canvas.width / W, canvas.height / H);
-    const ox = (canvas.width - W * s) / 2;
-    const oy = (canvas.height - H * s) / 2;
-
-    ctx.fillStyle = '#0b0f14';
-    ctx.fillRect(0, 0, canvas.width, canvas.height);
-    ctx.save();
-    ctx.translate(ox + (shake > 0 ? (Math.random() - 0.5) * shake * 36 : 0),
-      oy + (shake > 0 ? (Math.random() - 0.5) * shake * 36 : 0));
-    ctx.scale(s, s);
-
-    ctx.fillStyle = '#14532d';
-    ctx.fillRect(0, 0, W, H);
-    const off = st ? st.off : 0;
-    ctx.fillStyle = 'rgba(0,0,0,0.14)';
-    for (let y = -(off % 280); y < H; y += 280) {
-      ctx.fillRect(0, y, ROAD_X, 70);
-      ctx.fillRect(ROAD_X + ROAD_W, y + 140, W - ROAD_X - ROAD_W, 70);
+  function handle(events) {
+    for (const e of events) {
+      sound.event(e); stage.event(e, ride);
+      if (e.k === 'tick' && e.n > 0) big(e.n > 3 ? 3 : e.n); if (e.k === 'go') big('GO!');
+      if (POP[e.k]) pop(POP[e.k]); if (e.k === 'crash') pop(HIT[e.kind] || 'Crash!', true); if (e.k === 'finish') { big('FINISH!'); finished(); }
+      if (['tick', 'go', 'coin', 'crash', 'block', 'scrape', 'land', 'boost', 'finish', 'slip', 'shield', 'magnet'].includes(e.k)) send({ t: 'e', k: e.k });
     }
+  }
 
-    ctx.fillStyle = '#3f4650';
-    ctx.fillRect(ROAD_X, 0, ROAD_W, H);
-    ctx.fillStyle = '#f8fafc';
-    ctx.fillRect(ROAD_X, 0, 10, H);
-    ctx.fillRect(ROAD_X + ROAD_W - 10, 0, 10, H);
-    for (let i = 1; i < LANES; i++) {
-      const lx = ROAD_X + LANE_W * i;
-      ctx.fillStyle = 'rgba(250,204,21,0.85)';
-      for (let y = -(off % 140) - 140; y < H; y += 140) {
-        ctx.fillRect(lx - 5, y, 10, 70);
+  // ---------- main loop ----------
+  function frame(now) {
+    requestAnimationFrame(frame); if (!track) return;
+    const dt = last ? Math.min(0.1, (now - last) / 1000) : 0.016; last = now;
+    let r = demo;
+    if (ride && mode !== 'lobby') {
+      r = ride;
+      if (now - inputAt > 700) {                              // no phone input: TV remote steers, and a lost phone never leaves the bike turning
+        const t = (keys.ArrowRight ? 1 : 0) - (keys.ArrowLeft ? 1 : 0); r.steer += (t * 0.8 - r.steer) * Math.min(1, 10 * dt); r.brake = !!keys.ArrowDown;
       }
-    }
-
-    if (st) {
-      for (const c of st.pk || []) drawCoin(c, now);
-      for (const o of st.obs || []) drawCar(o);
-      if (st.st !== 'lobby') drawBike(ROAD_X + st.x * ROAD_W, st.lean || 0, st.inv || 0);
-      if (st.sp > 0.72 && st.st === 'play') {
-        ctx.strokeStyle = `rgba(226,232,240,${0.25 + st.sp * 0.3})`;
-        ctx.lineWidth = 4;
-        for (let i = 0; i < 10; i++) {
-          const lx = ROAD_X + Math.random() * ROAD_W;
-          const ly = Math.random() * H;
-          ctx.beginPath();
-          ctx.moveTo(lx, ly);
-          ctx.lineTo(lx, ly + 60 + st.sp * 120);
-          ctx.stroke();
-        }
+      if (q.has('bot') && r.status === 'ride') SIM.autopilot(r);
+      if (mode !== 'paused') {
+        if (resume > 0) { const a = Math.ceil(resume / 0.6); resume -= dt; const b = Math.ceil(resume / 0.6); if (b > 0 && (a !== b || resume + dt >= 1.8)) { big(b); sound.event({ k: 'tick' }); } }
+        else r.update(dt);
       }
+      handle(r.events.splice(0)); hud(dt); sound.ride(r, mode === 'ride' && resume <= 0);
+    } else {
+      SIM.autopilot(demo); demo.safe = 5; demo.update(dt); demo.events.length = 0; if (demo.status === 'finish' && demo.v < 6) newDemo(); r = demo; $('rush').style.opacity = 0; sound.ride(r, false);
     }
-
-    for (let i = particles.length - 1; i >= 0; i--) {
-      const p = particles[i];
-      p.life -= dt;
-      if (p.life <= 0) { particles.splice(i, 1); continue; }
-      p.x += p.vx * dt;
-      p.y += p.vy * dt;
-      p.vy += 500 * dt;
-      ctx.globalAlpha = Math.max(0, p.life / p.max);
-      ctx.fillStyle = p.color;
-      ctx.beginPath();
-      ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2);
-      ctx.fill();
-    }
-    ctx.globalAlpha = 1;
-
-    for (let i = popups.length - 1; i >= 0; i--) {
-      const p = popups[i];
-      p.t -= dt;
-      p.y -= 40 * dt;
-      if (p.t <= 0) { popups.splice(i, 1); continue; }
-      ctx.globalAlpha = Math.min(1, p.t * 2);
-      ctx.fillStyle = p.color;
-      ctx.font = 'bold 54px system-ui';
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.fillText(p.text, p.x, p.y);
-    }
-    ctx.globalAlpha = 1;
-
-    drawHud(now);
-    if (st && st.st === 'lobby') drawLobby();
-    else if (st && st.st === 'serve') drawCountdown();
-    else if (st && st.st === 'over') drawGameOver();
-
-    ctx.restore();
-    requestAnimationFrame(frame);
+    if (popT > 0 && (popT -= dt) <= 0) $('pop').className = '';
+    stage.render(r, dt, { orbit: mode === 'result', fixed: q.has('fixed') }); push();
   }
 
-  function drawHud(now) {
-    ctx.fillStyle = 'rgba(2,6,23,0.72)';
-    ctx.fillRect(0, 0, W, 96);
-    ctx.textBaseline = 'middle';
-    ctx.textAlign = 'left';
-    ctx.fillStyle = '#a3e635';
-    ctx.font = 'bold 40px system-ui';
-    ctx.fillText('ROOM  ' + (roomCode || '····'), 40, 50);
-    ctx.fillStyle = '#e2e8f0';
-    ctx.font = 'bold 40px system-ui';
-    ctx.fillText('SCORE ' + (st ? st.sc : 0), 560, 50);
-    ctx.fillStyle = '#94a3b8';
-    ctx.font = '30px system-ui';
-    ctx.fillText('BEST ' + (st ? st.best : 0), 900, 52);
-    ctx.fillStyle = '#ef4444';
-    ctx.font = '34px system-ui';
-    ctx.fillText('♥'.repeat(st ? Math.max(st.lv, 0) : 3) || '—', 1150, 52);
-    ctx.fillStyle = '#facc15';
-    ctx.font = 'bold 34px system-ui';
-    ctx.fillText('L' + (st ? st.lvl : 1), 1400, 52);
-    const sp = st ? st.sp : 0;
-    ctx.fillStyle = '#1e293b';
-    rr(1500, 28, 380, 36, 18);
-    ctx.fill();
-    ctx.fillStyle = sp > 0.8 ? '#ef4444' : sp > 0.4 ? '#a3e635' : '#38bdf8';
-    if (sp > 0.01) {
-      rr(1500, 28, Math.max(36, 380 * sp), 36, 18);
-      ctx.fill();
-    }
-    ctx.fillStyle = '#e2e8f0';
-    ctx.font = '24px system-ui';
-    ctx.textAlign = 'center';
-    ctx.fillText('SPEED', 1690, 47);
-  }
-
-  function drawLobby() {
-    ctx.fillStyle = 'rgba(2,6,23,0.82)';
-    ctx.fillRect(0, 0, W, H);
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillStyle = '#a3e635';
-    ctx.font = 'bold 130px system-ui';
-    ctx.fillText('BIKE RIDE', W / 2, 300);
-    ctx.fillStyle = '#e2e8f0';
-    ctx.font = '44px system-ui';
-    ctx.fillText('Enter this code in the Bike Ride remote app on your phone:', W / 2, 470);
-    const code = roomCode || '····';
-    const cw = 190;
-    const y0 = 560;
-    for (let i = 0; i < 4; i++) {
-      const x0 = W / 2 - 2 * cw + i * cw;
-      ctx.fillStyle = 'rgba(163,230,53,0.12)';
-      rr(x0 + 8, y0, cw - 16, 220, 24);
-      ctx.fill();
-      ctx.strokeStyle = '#a3e635';
-      ctx.lineWidth = 4;
-      ctx.stroke();
-      ctx.fillStyle = '#f8fafc';
-      ctx.font = 'bold 150px ui-monospace, monospace';
-      ctx.fillText(code[i], x0 + cw / 2, y0 + 118);
-    }
-    ctx.fillStyle = '#94a3b8';
-    ctx.font = '34px system-ui';
-    const remoteUrl = lanIp ? `http://${lanIp}:${location.port}/remote` : `${location.host}/remote`;
-    ctx.fillText(`On your phone open  ${remoteUrl}  and enter the code`, W / 2, 880);
-    ctx.fillText('Hold the phone horizontally — tilt left/right to steer, GAS / BRAKE buttons for speed', W / 2, 940);
-  }
-
-  function drawCountdown() {
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillStyle = 'rgba(2,6,23,0.45)';
-    ctx.fillRect(0, 0, W, H);
-    ctx.fillStyle = '#f8fafc';
-    ctx.font = 'bold 220px system-ui';
-    const cd = st.cd;
-    ctx.fillText(cd > 0.05 ? Math.ceil(cd) : 'GO!', W / 2, H / 2 - 40);
-  }
-
-  function drawGameOver() {
-    ctx.fillStyle = 'rgba(2,6,23,0.78)';
-    ctx.fillRect(0, 0, W, H);
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillStyle = '#ef4444';
-    ctx.font = 'bold 120px system-ui';
-    ctx.fillText('GAME OVER', W / 2, 360);
-    ctx.fillStyle = '#e2e8f0';
-    ctx.font = 'bold 64px system-ui';
-    ctx.fillText('SCORE  ' + st.sc, W / 2, 520);
-    ctx.fillStyle = '#facc15';
-    ctx.font = '44px system-ui';
-    ctx.fillText('BEST  ' + st.best, W / 2, 600);
-    ctx.fillStyle = '#94a3b8';
-    ctx.font = '36px system-ui';
-    ctx.fillText('Press START on your phone to ride again', W / 2, 700);
-  }
-
-  connect();
-  requestAnimationFrame(frame);
+  if (store.get('mute')) sound.setMuted(true);
+  sel = Math.max(0, TR.DEFS.findIndex((d) => d.id === q.get('track')));
+  sound.unlock(); sound.playSong(TR.DEFS[sel].id); show(); connect(''); load(sel, () => { if (q.has('auto')) start(); }); requestAnimationFrame(frame);
+  window.__br = { get ride() { return ride; }, get mode() { return mode; }, get track() { return track; }, get code() { return room; }, stage, sound };
 })();

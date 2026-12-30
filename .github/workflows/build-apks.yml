@@ -2,7 +2,7 @@ name: Build APKs (Fire TV + phone)
 
 on:
   push:
-    branches: [main, "vibe/**"]
+    branches: [main, "vibe/**", "claude/**"]
   pull_request:
   workflow_dispatch:
 
@@ -16,6 +16,13 @@ jobs:
         with:
           distribution: temurin
           java-version: 17
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Re-check the requirements
+        run: npm test
 
       - name: Install Android SDK
         uses: android-actions/setup-android@v3

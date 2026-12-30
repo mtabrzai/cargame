@@ -1,11 +1,12 @@
 {
   "name": "bike-ride",
-  "version": "1.0.0",
-  "description": "Fire TV bike game controlled from a mobile phone remote (tilt to steer, gas/brake buttons). Zero-dependency Node.js server + web display + web remote.",
+  "version": "2.0.0",
+  "description": "3D bike game for Fire TV, steered by turning your phone like a handlebar. No npm install needed.",
   "main": "server.js",
   "scripts": {
     "start": "node server.js",
-    "test": "node test/smoke.js"
+    "test": "node test/coverage.js && node test/unit.js && node test/smoke.js",
+    "playtest": "python3 test/playtest.py"
   },
   "engines": {
     "node": ">=18"

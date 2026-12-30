@@ -3,14 +3,52 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no">
-  <title>Bike Ride — Fire TV</title>
+  <title>Bike Ride 3D</title>
   <link rel="stylesheet" href="style.css">
   <link rel="icon" href="data:,">
 </head>
 <body class="tv">
   <canvas id="game"></canvas>
-  <div id="status" hidden></div>
-  <button id="newroom" class="btn" hidden>NEW CODE</button>
+  <div id="rush"></div>
+  <div id="loading">Building the track…</div>
+
+  <section id="hud" hidden>
+    <div class="tl"><b id="time">0:00.0</b><span id="par"></span></div>
+    <div class="tr"><i class="coin"></i><b id="coins">0</b></div>
+    <canvas id="map" width="260" height="260"></canvas>
+    <div class="bl"><b id="speed">0</b><span>km/h</span></div>
+    <div id="bar"><i id="fill"></i><em id="dot"></em></div>
+    <div id="bend"></div>
+    <div id="buffs"><span id="b-shield">Shield</span><span id="b-magnet">Coin magnet</span><span id="b-boost">Boost</span></div>
+    <div id="steerbar"><i></i></div>
+  </section>
+  <div id="big"></div>
+  <div id="pop"></div>
+
+  <section id="lobby" hidden>
+    <h1>Bike Ride <em>3D</em></h1>
+    <div id="cards"></div>
+    <div id="pair">
+      <div class="code"><span>Phone code</span><b id="code">····</b></div>
+      <p id="pairtext"></p>
+    </div>
+    <p id="keys">TV remote: ◀ ▶ choose track · OK start · ▲ new code</p>
+  </section>
+
+  <section id="result" hidden>
+    <h2>Finished!</h2>
+    <div id="stars"></div>
+    <table><tbody id="rows"></tbody></table>
+    <p>Press RIDE AGAIN on your phone, or OK on the TV remote</p>
+  </section>
+
+  <section id="paused" hidden><h2>Paused</h2><p id="pausetext"></p></section>
+
+  <script src="vendor/three.min.js"></script>
+  <script src="tracks.js"></script>
+  <script src="sim.js"></script>
+  <script src="scene.js"></script>
+  <script src="audio.js"></script>
   <script src="game.js"></script>
 </body>
 </html>
