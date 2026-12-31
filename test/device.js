@@ -86,8 +86,12 @@ const onTop = () => (sh('dumpsys', 'window', 'windows').match(/mCurrentFocus=[^\
 
 const about = () => console.log('android', sh('getprop', 'ro.build.version.sdk'), '| webview', (sh('dumpsys', 'webviewupdate').match(/Current WebView package[^\n]*?, ([\d.]+)\)/) || sh('dumpsys', 'package', 'com.google.android.webview').match(/versionName=(\S+)/) || [])[1]);
 const done = () => { console.log(fails ? `\n${fails} FAILED` : '\nALL DEVICE CHECKS PASSED'); process.exit(process.env.REPORT_ONLY ? 0 : fails ? 1 : 0); };
+const OUR_CRASH = (l) => /(Process: |>>> )(com\.bikeride\.|[\w.]*\.webview|com\.android\.chrome)/.test(l);
 function healthy() {
-  const crash = adb('logcat', '-b', 'crash', '-d').split('\n').filter((l) => /bikeride|FATAL/.test(l)); check('S12 no app crashed', crash.length === 0, crash.slice(0, 6).join(' / ') || 'no crashes');
+  // Whose crash was it? Java writes "Process: name", native code ">>> name <<<". The game page runs in a process of the web engine, so that counts too.
+  // Others do not: Android's own uiautomator, which this test uses to read the screen, sometimes crashes when it is done.
+  const log = adb('logcat', '-b', 'crash', '-d').split('\n'), ours = log.filter(OUR_CRASH), all = log.filter((l) => /FATAL EXCEPTION|Fatal signal|>>> /.test(l));
+  check('S12 no app crashed', ours.length === 0, ours.slice(0, 6).join(' / ') || 'no crashes'); if (all.length) console.log('every crash on this device:', all.slice(0, 6).join(' / '));
   const errs = adb('logcat', '-d', '-s', 'chromium:*').split('\n').filter((l) => /Uncaught|SyntaxError|TypeError/.test(l)); check('S12 no errors on any page', errs.length === 0, errs.slice(0, 4).join(' / ') || 'none');
 }
 
