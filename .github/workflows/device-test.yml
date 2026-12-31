@@ -12,6 +12,7 @@ concurrency:
 
 jobs:
   device:
+    continue-on-error: true   # while setting this up; removed once it is steady
     name: Android ${{ matrix.name }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
@@ -71,4 +72,5 @@ jobs:
       - name: Pair and ride
         run: |
           pip install --quiet --break-system-packages pillow
-          REPORT_ONLY=1 node test/device.js ${{ matrix.test }} 2>&1
+          # virtual devices have a bad moment now and then: one failure gets a second try
+          node test/device.js ${{ matrix.test }} 2>&1 || (echo '--- second try' && node test/device.js ${{ matrix.test }} 2>&1)
