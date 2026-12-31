@@ -12,7 +12,6 @@ concurrency:
 
 jobs:
   device:
-    continue-on-error: true   # while setting this up; removed once it is steady
     name: Android ${{ matrix.name }}
     runs-on: ubuntu-latest
     timeout-minutes: 45

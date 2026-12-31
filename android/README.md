@@ -51,4 +51,4 @@ BRAKE to slow down.
 - TV and phone on the same Wi-Fi (LAN only, by design — the room code is the only
   pairing secret). Cleartext HTTP is allowed in the manifest for this.
 - `minSdk 24` covers Fire TV Stick (Fire OS 6+, incl. 6.7.1.1) and virtually all
-  phones. The TV's **Amazon WebView** (Appstore) must be from 2018 or newer; the game says so if it is not.
+  phones. The TV's **Amazon WebView** (Appstore) must be from late 2018 or newer; the game says so if it is not.

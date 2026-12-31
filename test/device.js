@@ -161,6 +161,9 @@ async function tvOnly() {
 
   sh('am', 'force-stop', PHONE); ph.forget(); await wait(1500); startPhone();
   t = await ph.until("!!window.__brRemote && __brRemote.link.state === 'on' && !!__brRemote.state", 30000); check('S2 phone app closed and opened again: connects by itself, no code', t !== null, sec(t));
+  sh('am', 'force-stop', PHONE); ph.forget(); const saved = '/data/data/com.bikeride.remote/shared_prefs/bikeride.xml'; sh('run-as', PHONE, 'sed', '-i', 's/[0-9.]*:8080/10.0.2.99:8080/', saved);
+  const moved = /10\.0\.2\.99:8080/.test(sh('run-as', PHONE, 'cat', saved)); startPhone(); t = await ph.until("!!window.__brRemote && __brRemote.link.state === 'on' && !!__brRemote.state", 30000);
+  check('S2 the TV got a new address: found again, no code', moved && t !== null, sec(t));
   sh('am', 'force-stop', TV); tv.forget(); t = await ph.until("!document.getElementById('cover').hidden", 8000); check('S7 the phone says so when the TV app is closed', t !== null, `${sec(t)}: ${await ph.ev("document.getElementById('cover-title').textContent")}`); await wait(4000); shot('7-phone-tv-closed');
   startTv(); await tv.until('!!(window.__br && __br.track && __br.code)', 90000); t = await ph.until("__brRemote.link.state === 'on' && !document.getElementById('menu-screen').hidden", 30000);
   check('S2 TV app closed and opened again: the phone connects by itself, same code', t !== null && (await tv.ev('__br.code')) === code, sec(t));

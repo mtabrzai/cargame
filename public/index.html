@@ -50,7 +50,7 @@
   <script>
     (function () {
       var ok = true;
-      try { new Function('var f = async function () { var a = { ...{} }; try { } catch { } };'); if (!window.AbortController || !window.WebSocket) ok = false; } catch (e) { ok = false; }
+      try { new Function('var f = async function () { var a = { ...{} }; try { } catch { } };'); if (!window.AbortController || !window.WebSocket || ![].flat) ok = false; /* engines before late 2018 draw a black picture */ } catch (e) { ok = false; }
       window.__tooOld = !ok;
       if (!ok) document.body.innerHTML = '<div style="position:absolute;top:0;left:0;right:0;bottom:0;background:#0d1322;color:#f8f6f0;font:700 24px sans-serif;padding:15% 10%">Bike Ride needs a newer web engine.<br><br>On this TV, open the Appstore, search for \"Amazon WebView\" and update it. Then open Bike Ride again.</div>';
     })();
