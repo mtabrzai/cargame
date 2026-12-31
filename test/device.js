@@ -62,6 +62,10 @@ async function awake(app) {
 // The colours the game really drew, read back from its own 3D picture: a world has many, a black screen has one
 const COLOURS = `(() => { const s = __br.stage, gl = s.renderer.getContext(), p = new Uint8Array(4), seen = {}; s.renderer.render(s.scene, s.cam);
   for (let i = 1; i < 12; i++) for (let j = 1; j < 8; j++) { gl.readPixels(gl.drawingBufferWidth * i / 12, gl.drawingBufferHeight * j / 8, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, p); seen[p[0] >> 4 << 8 | p[1] >> 4 << 4 | p[2] >> 4] = 1; } return Object.keys(seen).length; })()`;
+async function drawnWorld() {
+  let n; try { n = await tv.ask(COLOURS); } catch (e) { n = e.message; }
+  check('G1 the 3D world is really drawn', n >= 8, `${n} different colours; ${(await tv.ev('navigator.userAgent') || '').replace(/.*(Chrome\/[\d.]+).*/, '$1')}`);
+}
 const hold = (turn, flipped) => { const a = (turn * Math.PI) / 180, s = flipped ? -9.81 : 9.81; adb('emu', 'sensor', 'set', 'acceleration', `${(s * Math.cos(a)).toFixed(2)}:${(s * Math.sin(a)).toFixed(2)}:0`); };
 // Android itself shows "Viewing full screen" the first time an app fills the screen. Tap "Got it", like anyone would.
 async function gotIt() {
@@ -95,7 +99,7 @@ async function tvOnly() {
   check('S12 a phone pairs with the code', (await tv.until('__br.cockpit.phones.length === 1', 8000)) !== null);
   link.press('track', 2); check('S7 choosing a track on the phone changes the TV', (await tv.until("__br.track.id === 'desert'", 60000)) !== null);
   link.press('start'); const go = await tv.until("!!__br.ride && __br.ride.status === 'ride' && __br.ride.v > 8", 90000); check('S7 START on the phone starts the ride', go !== null, sec(go));
-  const drawn = await tv.ev(COLOURS); check('G1 the 3D world is really drawn', drawn >= 8, `${drawn} different colours`);
+  await drawnWorld();
   await tv.ev('__br.ride.items.forEach((i) => { i.gone = true; })');
   x = 0.7; let t = await tv.until('__br.ride.steer > 0.6 && __br.ride.lean > 0.2', 6000); check('S12 steering right: the bike leans right', t !== null, sec(t)); shot('tv-2-riding');
   x = -0.7; t = await tv.until('__br.ride.steer < -0.6 && __br.ride.lean < -0.2', 6000); check('S12 steering left: the bike leans left', t !== null, sec(t)); x = 0;
@@ -146,7 +150,7 @@ async function tvOnly() {
 
   const motor = sh('dumpsys', 'vibrator') + sh('dumpsys', 'vibrator_manager'); check('H9 the phone app makes the phone vibrate', /com\.bikeride\.remote/.test(motor));
   check('H9 phone and TV cannot fall asleep during a ride', (await awake(ph)) && (await awake(tv)));
-  const drawn = await tv.ev(COLOURS); check('G1 the 3D world is really drawn', drawn >= 8, `${drawn} different colours`);
+  await drawnWorld();
 
   // ---- things that happen in real life
   await clear(); sh('input', 'keyevent', 'BACK'); let t = await tv.until("__br.mode === 'paused'", 6000); check('S7 Back on the phone pauses instead of quitting', t !== null && /^\d+$/.test(sh('pidof', PHONE)), sec(t));

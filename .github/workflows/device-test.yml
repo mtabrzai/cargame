@@ -22,7 +22,7 @@ jobs:
         include:
           - { name: "11 (Fire OS 8), both apps", image: "system-images;android-30;default;x86_64", test: "" }
           - { name: "15 (current phones), both apps", image: "system-images;android-35;google_apis;x86_64", test: "" }
-          - { name: "9 (Fire OS 7), TV app", image: "system-images;android-28;default;x86_64", test: "tv", gpu: "swangle_indirect" }
+          - { name: "9 (Fire OS 7), TV app", image: "system-images;android-28;google_apis;x86_64", test: "tv" }
           - { name: "7.1 (Fire OS 6), TV app", image: "system-images;android-25;google_apis;x86_64", test: "tv" }
     env:
       ANDROID_AVD_HOME: /home/runner/.android/avd
@@ -65,7 +65,7 @@ jobs:
 
       - name: Start the virtual device
         run: |
-          nohup emulator -avd bike -no-window -no-audio -no-boot-anim -no-snapshot -camera-back none -gpu ${{ matrix.gpu || 'swiftshader_indirect' }} -memory 3072 -cores 4 > /tmp/emulator.log 2>&1 &
+          nohup emulator -avd bike -no-window -no-audio -no-boot-anim -no-snapshot -camera-back none -gpu swiftshader_indirect -memory 3072 -cores 4 > /tmp/emulator.log 2>&1 &
           timeout 420 adb wait-for-device shell 'while [ "$(getprop sys.boot_completed)" != "1" ]; do sleep 1; done' || (tail -40 /tmp/emulator.log; exit 1)
           adb shell getprop ro.build.version.release
 
