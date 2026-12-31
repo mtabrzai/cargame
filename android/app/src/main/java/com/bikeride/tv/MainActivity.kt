@@ -2,6 +2,7 @@ package com.bikeride.tv
 
 import android.annotation.SuppressLint
 import android.content.Context
+import android.content.pm.ApplicationInfo
 import android.hardware.Sensor
 import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
@@ -100,6 +101,8 @@ class MainActivity : AppCompatActivity() {
 
         findBtn.visibility = if (tvMode) View.GONE else View.VISIBLE
 
+        // test builds only: lets the device test look inside the page (over a USB/adb link)
+        if (applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0) WebView.setWebContentsDebuggingEnabled(true)
         webView.settings.apply {
             javaScriptEnabled = true
             domStorageEnabled = true
