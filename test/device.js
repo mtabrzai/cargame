@@ -53,12 +53,21 @@ class App {                                                   // looks inside th
   }
 }
 const tv = new App(TV, 9301), ph = new App(PHONE, 9302);
+// Does the app keep the screen on? Looking into a page (developer tools) does that by itself, so look away first
+async function awake(app) {
+  app.forget(); await wait(1800);
+  const on = sh('dumpsys', 'window', 'windows').split(/Window #\d+/).some((w) => w.includes(`${app.pkg}/`) && /KEEP_SCREEN_ON/.test(w));
+  await app.until('true', 8000); return on;
+}
+// The colours the game really drew, read back from its own 3D picture: a world has many, a black screen has one
+const COLOURS = `(() => { const s = __br.stage, gl = s.renderer.getContext(), p = new Uint8Array(4), seen = {}; s.renderer.render(s.scene, s.cam);
+  for (let i = 1; i < 12; i++) for (let j = 1; j < 8; j++) { gl.readPixels(gl.drawingBufferWidth * i / 12, gl.drawingBufferHeight * j / 8, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, p); seen[p[0] >> 4 << 8 | p[1] >> 4 << 4 | p[2] >> 4] = 1; } return Object.keys(seen).length; })()`;
 const hold = (turn, flipped) => { const a = (turn * Math.PI) / 180, s = flipped ? -9.81 : 9.81; adb('emu', 'sensor', 'set', 'acceleration', `${(s * Math.cos(a)).toFixed(2)}:${(s * Math.sin(a)).toFixed(2)}:0`); };
 // Android itself shows "Viewing full screen" the first time an app fills the screen. Tap "Got it", like anyone would.
 async function gotIt() {
   for (let i = 0; i < 4; i++) {
     if (!/ImmersiveModeConfirmation/.test(sh('dumpsys', 'window', 'windows'))) return;
-    sh('uiautomator', 'dump', '/sdcard/ui.xml'); const b = sh('cat', '/sdcard/ui.xml').match(/text="Got it"[^>]*bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"/);
+    sh('uiautomator', 'dump', '/sdcard/ui.xml'); const b = sh('cat', '/sdcard/ui.xml').match(/text="Got it"[^>]*bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"/i);
     if (b) sh('input', 'tap', String((+b[1] + +b[3]) / 2), String((+b[2] + +b[4]) / 2)); else { const s = sh('wm', 'size').match(/(\d+)x(\d+)/), w = Math.max(+s[1], +s[2]), h = Math.min(+s[1], +s[2]); sh('input', 'tap', String(Math.round(w * 0.7354)), String(Math.round(h * 0.4839))); }
     await wait(1200);
   }
@@ -79,14 +88,14 @@ async function tvOnly() {
   const get = (p) => new Promise((r) => { const q = http.get({ host: '127.0.0.1', port, path: p }, (a) => { let b = ''; a.on('data', (d) => (b += d)); a.on('end', () => r(b)); }); q.on('error', () => r('')); q.setTimeout(3000, () => q.destroy()); });
   let up = ''; for (let i = 0; i < 90 && !up; i++) { up = await get('/tv'); await wait(500); } check('S12 the game server inside the TV app is running', up.startsWith('BIKERIDE 1'), up);
   check('S12 the TV listens for phones and keeps the Wi-Fi awake', /bikeride:find/.test(sh('dumpsys', 'wifi')) || /bikeride/.test(sh('dumpsys', 'wifi')));
-  await gotIt();
-  const ready = await tv.until('window.__tooOld === true || !!(window.__br && __br.track && __br.code)', 120000); await wait(2500); shot('tv-1-menu');
+  const ready = await tv.until('window.__tooOld === true || !!(window.__br && __br.track && __br.code)', 120000); await wait(2500); await gotIt(); shot('tv-1-menu');
   if (await tv.ev('window.__tooOld')) { check('T8 an outdated web engine is explained instead of showing a black screen', /newer web engine/.test(await tv.ev('document.body.innerText'))); healthy(); done(); }
   check('S12 the TV app starts and shows a code', ready !== null, sec(ready));
   let x = 0, talk = true; const link = new PhoneLink({ base: `http://127.0.0.1:${port}`, id: 'devicetest1', change() {}, message() {} }); link.join([await tv.ev('__br.code')]); setInterval(() => { if (talk) link.steer(x, 0); }, 20);
   check('S12 a phone pairs with the code', (await tv.until('__br.cockpit.phones.length === 1', 8000)) !== null);
   link.press('track', 2); check('S7 choosing a track on the phone changes the TV', (await tv.until("__br.track.id === 'desert'", 60000)) !== null);
   link.press('start'); const go = await tv.until("!!__br.ride && __br.ride.status === 'ride' && __br.ride.v > 8", 90000); check('S7 START on the phone starts the ride', go !== null, sec(go));
+  const drawn = await tv.ev(COLOURS); check('G1 the 3D world is really drawn', drawn >= 8, `${drawn} different colours`);
   await tv.ev('__br.ride.items.forEach((i) => { i.gone = true; })');
   x = 0.7; let t = await tv.until('__br.ride.steer > 0.6 && __br.ride.lean > 0.2', 6000); check('S12 steering right: the bike leans right', t !== null, sec(t)); shot('tv-2-riding');
   x = -0.7; t = await tv.until('__br.ride.steer < -0.6 && __br.ride.lean < -0.2', 6000); check('S12 steering left: the bike leans left', t !== null, sec(t)); x = 0;
@@ -136,7 +145,8 @@ async function tvOnly() {
   }
 
   const motor = sh('dumpsys', 'vibrator') + sh('dumpsys', 'vibrator_manager'); check('H9 the phone app makes the phone vibrate', /com\.bikeride\.remote/.test(motor));
-  check('H9 the phone cannot fall asleep during a ride', sh('dumpsys', 'window', 'windows').split(/Window #\d+/).some((w) => /com\.bikeride\.remote/.test(w) && /KEEP_SCREEN_ON/.test(w)));
+  check('H9 phone and TV cannot fall asleep during a ride', (await awake(ph)) && (await awake(tv)));
+  const drawn = await tv.ev(COLOURS); check('G1 the 3D world is really drawn', drawn >= 8, `${drawn} different colours`);
 
   // ---- things that happen in real life
   await clear(); sh('input', 'keyevent', 'BACK'); let t = await tv.until("__br.mode === 'paused'", 6000); check('S7 Back on the phone pauses instead of quitting', t !== null && /^\d+$/.test(sh('pidof', PHONE)), sec(t));
@@ -151,12 +161,13 @@ async function tvOnly() {
   startTv(); await tv.until('!!(window.__br && __br.track && __br.code)', 90000); t = await ph.until("__brRemote.link.state === 'on' && !document.getElementById('menu-screen').hidden", 30000);
   check('S2 TV app closed and opened again: the phone connects by itself, same code', t !== null && (await tv.ev('__br.code')) === code, sec(t));
 
-  const awake = (pkg) => sh('dumpsys', 'window', 'windows').split(/Window #\d+/).some((w) => w.includes(`${pkg}/`) && /KEEP_SCREEN_ON/.test(w));
-  await wait(6000); const where = "[location.host, Math.round(performance.now() / 1000) + ' s old', typeof Android.awake].join()", p1 = await ph.ev(where);
-  const on = awake(PHONE); let trouble = ''; try { await ph.ask('Android.awake(false)'); } catch (e) { trouble = e.message; } await wait(1500); const off = !awake(PHONE);
-  if (!off) console.log('Error: page before', p1, '| page after', await ph.ev(where), '| call said', trouble || 'nothing'); check('S13 the screen may sleep when nobody plays', on && off, `kept on while playing: ${on}, allowed to sleep afterwards: ${off}`);
-  if (!on || !off) for (const w of sh('dumpsys', 'window', 'windows').split(/Window #\d+/).filter((q) => /KEEP_SCREEN_ON/.test(q))) console.log('Error: still kept on by', w.slice(0, 160).replace(/\s+/g, ' '), '|', (w.match(/.{60}KEEP_SCREEN_ON.{60}/s) || [''])[0].replace(/\s+/g, ' '));
-  await ph.ev('Android.awake(true)');
+  await ph.ev('Android.awake(false)'); const off = !(await awake(ph)); await ph.ev('Android.awake(true)'); const on = await awake(ph);
+  check('S13 the screen may sleep when nobody plays, and stays on again when someone does', off && on, `may sleep: ${off}, stays on: ${on}`);
+
+  // ---- choosing another TV, and changing your mind
+  await ph.until("!document.getElementById('menu-screen').hidden", 5000); await ph.tap('#tv-btn'); await wait(3500); shot('8-choose-tv');
+  sh('uiautomator', 'dump', '/sdcard/ui.xml'); const list = (sh('cat', '/sdcard/ui.xml').match(/text="[^"]*\(\d+\.\d+\.\d+\.\d+:\d+\)"/g) || []); check('S1 "Choose another TV" lists this TV, once', list.length === 1, list.join(' '));
+  sh('input', 'keyevent', 'BACK'); await wait(1200); check('S1 Back returns to the TV that is still connected', (await ph.seen('#start-btn', 'ffd02e', 6000)) !== null && (await ph.ev('__brRemote.link.state')) === 'on');
 
   // ---- the TV remote on the real TV app
   const before = await tv.ev('__br.track.index'); sh('input', '-d', tvScreen, 'keyevent', 'KEYCODE_DPAD_RIGHT'); t = await tv.until(`__br.track.index !== ${before}`, 30000);
@@ -164,8 +175,8 @@ async function tvOnly() {
 
   // ---- the TV app on a full screen, to look at
   sh('am', 'force-stop', PHONE); sh('am', 'force-stop', TV); sh('settings', 'put', 'global', 'overlay_display_devices', 'null'); await wait(2500); tv.forget();
-  sh('am', 'start', '-n', `${TV}/${ACT}`); await tv.until('!!(window.__br && __br.track && __br.code)', 90000); await wait(3000); shot('8-tv-menu');
-  sh('input', 'keyevent', 'KEYCODE_DPAD_CENTER'); await tv.until("!!__br.ride && __br.ride.status === 'ride' && __br.ride.v > 20", 60000); shot('9-tv-riding');
+  sh('am', 'start', '-n', `${TV}/${ACT}`); await tv.until('!!(window.__br && __br.track && __br.code)', 90000); await wait(3000); shot('9-tv-menu');
+  sh('input', 'keyevent', 'KEYCODE_DPAD_CENTER'); await tv.until("!!__br.ride && __br.ride.status === 'ride' && __br.ride.v > 20", 60000); shot('10-tv-riding');
 
   healthy(); done();
 })().catch((e) => { console.log('FAIL: S12 the test itself stopped:', e.stack); process.exit(process.env.REPORT_ONLY ? 0 : 1); });

@@ -9,7 +9,7 @@ Every requirement has an ID. "Checked by" says how it is re-verified:
 
 | ID | Requirement | Checked by |
 |---|---|---|
-| G1 | It is a **bike** game in real 3D, seen from behind the bike | play |
+| G1 | It is a **bike** game in real 3D, seen from behind the bike | play, device |
 | G2 | Four tracks to choose from: Mountain Road, Neon City, Desert Canyon, Tropical Coast | unit, play |
 | G3 | Lots of curves: at least 15 bends on every track | unit |
 | G4 | Bends push the bike outwards, so the player has to steer through them | unit |
