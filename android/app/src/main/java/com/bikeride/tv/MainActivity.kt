@@ -266,8 +266,15 @@ class MainActivity : AppCompatActivity() {
     private fun onFound(tvs: List<Discovery.TvInfo>, quietly: Boolean) {
         val last = prefs.getString("tv", null)
         val tv = tvs.singleOrNull() ?: tvs.firstOrNull { it.address() == last }
-        if (quietly && (tv == null || tv.address() == last)) return // same place: the page reconnects by itself
-        if (tv != null) open(tv) else offer(tvs)
+        if (quietly) { // the page reconnects by itself, unless the TV has moved to another address
+            if (tv == null || tv.address() == last) return
+            val mine = search
+            webView.evaluateJavascript("!!(window.__brLost && window.__brLost())") { lost -> if (lost == "true" && search == mine) open(tv) }
+        } else if (tv != null) {
+            open(tv)
+        } else {
+            offer(tvs)
+        }
     }
 
     private fun chooseTv() {

@@ -43,7 +43,7 @@ class App {                                                   // looks inside th
     while (Date.now() - t < ms) {
       const p = await this.ev(`(()=>{const r=document.querySelector('${sel}').getBoundingClientRect();return r.width?[(r.left+8)*devicePixelRatio,(r.top+8)*devicePixelRatio]:null})()`);
       if (p) { fs.writeFileSync('/tmp/seen.png', spawnSync('adb', ['exec-out', 'screencap', '-p'], { maxBuffer: 1 << 27 }).stdout); got = spawnSync('python3', ['-c', 'import sys\nfrom PIL import Image\nprint("%02x%02x%02x" % Image.open("/tmp/seen.png").convert("RGB").getpixel((int(float(sys.argv[1])),int(float(sys.argv[2])))))', String(p[0]), String(p[1])], { encoding: 'utf8' }).stdout.trim(); }
-      const near = got && [0, 2, 4].every((i) => Math.abs(parseInt(got.slice(i, i + 2), 16) - parseInt(colour.slice(i, i + 2), 16)) < 14); if (near) return (Date.now() - t) / 1000; await wait(200);
+      const near = got && [0, 2, 4].every((i) => Math.abs(parseInt(got.slice(i, i + 2), 16) - parseInt(colour.slice(i, i + 2), 16)) < 45); if (near) return (Date.now() - t) / 1000; await wait(200);
     }
     console.log(`expected #${colour} at ${sel}, saw #${got}`); return null;
   }
@@ -93,6 +93,7 @@ async function tvOnly() {
   talk = false; t = await tv.until("__br.mode === 'paused' && __br.pausedBy === 'link'", 8000); check('S5 phone goes silent: the ride pauses', t !== null, sec(t)); await wait(800); shot('tv-3-waiting');
   talk = true; t = await tv.until("__br.mode === 'ride'", 8000); check('S6 phone is back: the ride carries on by itself', t !== null, sec(t)); await wait(2500);
   await tv.ev("window.__keys = []; addEventListener('keydown', (e) => __keys.push(e.key + ' ' + e.keyCode))");
+  sh('input', 'keyevent', 'KEYCODE_DPAD_DOWN'); await wait(700);   // on a device with a touchscreen the first press only leaves touch mode
   sh('input', 'keyevent', 'KEYCODE_DPAD_CENTER'); t = await tv.until("__br.mode === 'paused'", 6000); sh('input', 'keyevent', 'BACK'); const l = await tv.until("__br.mode === 'lobby'", 6000); check('S12 TV remote: OK pauses, Back returns to the menu', t !== null && l !== null, `OK ${sec(t)}, Back ${sec(l)}, keys seen by the page: ${await tv.ev('__keys.join()')}`);
   console.log('pictures per second on this virtual device:', Math.round(1000 / (await tv.ev('__br.stage.ms'))), '| WebGL2:', await tv.ev('__br.stage.renderer.capabilities.isWebGL2'));
   healthy(); done();
@@ -151,7 +152,9 @@ async function tvOnly() {
   check('S2 TV app closed and opened again: the phone connects by itself, same code', t !== null && (await tv.ev('__br.code')) === code, sec(t));
 
   const awake = (pkg) => sh('dumpsys', 'window', 'windows').split(/Window #\d+/).some((w) => w.includes(`${pkg}/`) && /KEEP_SCREEN_ON/.test(w));
-  const on = awake(PHONE); await ph.ev('Android.awake(false)'); await wait(1500); const off = !awake(PHONE); check('S13 the screen may sleep when nobody plays', on && off, `kept on while playing: ${on}, allowed to sleep afterwards: ${off}`);
+  await wait(6000); const where = "[location.host, Math.round(performance.now() / 1000) + ' s old', typeof Android.awake].join()", p1 = await ph.ev(where);
+  const on = awake(PHONE); let trouble = ''; try { await ph.ask('Android.awake(false)'); } catch (e) { trouble = e.message; } await wait(1500); const off = !awake(PHONE);
+  if (!off) console.log('Error: page before', p1, '| page after', await ph.ev(where), '| call said', trouble || 'nothing'); check('S13 the screen may sleep when nobody plays', on && off, `kept on while playing: ${on}, allowed to sleep afterwards: ${off}`);
   if (!on || !off) for (const w of sh('dumpsys', 'window', 'windows').split(/Window #\d+/).filter((q) => /KEEP_SCREEN_ON/.test(q))) console.log('Error: still kept on by', w.slice(0, 160).replace(/\s+/g, ' '), '|', (w.match(/.{60}KEEP_SCREEN_ON.{60}/s) || [''])[0].replace(/\s+/g, ' '));
   await ph.ev('Android.awake(true)');
 

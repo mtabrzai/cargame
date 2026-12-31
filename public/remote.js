@@ -126,6 +126,7 @@
   click('take-btn', () => { buzz(20); askTilt(); link.press('take'); }); click('menu-mute', () => link.press('mute')); click('pause-mute', () => link.press('mute'));
   click('center-btn', () => { steering.calibrate(); straight = true; buzz(30); });
   for (const i of ['tv-btn', 'cover-tv']) click(i, () => app.changeTv());
+  window.__brLost = () => link.state === 'lost';              // asked by the app before it opens the page at a new TV address
   window.__brBack = () => {                                   // the phone's Back button: pause first, then the menu, then leave
     if (link.state !== 'on' || !st || !mine()) return false;
     if (st.st === 'ride') { link.press('pause'); return true; } if (st.st === 'paused' || st.st === 'result') { link.press('lobby'); return true; } return false;
