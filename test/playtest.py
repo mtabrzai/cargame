@@ -138,8 +138,10 @@ def main():
             ph.tap('#resume-btn'); both('ride'); time.sleep(2.2)
 
             # ---- the phone loses Wi-Fi in the middle of a ride, without warning
-            wifi(drop=True); t = until(tv, "__br.mode === 'paused'", 6000)
-            check('S5 Wi-Fi gone without warning: the TV pauses', t is not None and t < 1.5, f'{t:.2f} s' if t else 'never')
+            def lose_wifi():   # seconds until the ride paused, by the TV's own clock (asking a busy TV takes time too)
+                t0 = time.time(); wifi(drop=True)
+                return tv.evaluate('__br.pausedAt') / 1000 - t0 if until(tv, "__br.mode === 'paused'", 9000) is not None else None
+            t = lose_wifi(); check('S5 Wi-Fi gone without warning: the TV pauses', t is not None and t < 1.5, f'{t:.2f} s' if t else 'never')
             check('S5 the phone says it is reconnecting', until(ph, "!document.getElementById('cover').hidden && /Reconnecting/.test(document.getElementById('cover-title').textContent)", 4000) is not None); time.sleep(1)
             shot(tv, 'tv-waiting-for-phone'); shot(ph, 'phone-reconnecting'); pos = tv.evaluate('__br.ride.s'); time.sleep(1.5)
             check('S5 the bike waits', tv.evaluate('__br.ride.s') == pos and tv.evaluate('__br.pausedBy') == 'link')
@@ -148,6 +150,17 @@ def main():
             check('S6 after a 3-2-1, with working steering', tv.evaluate('__br.resuming') and until(tv, f'!__br.resuming && __br.ride.s > {pos} + 3', 6000) is not None)
             turn(30); check('S6 steering works again', until(tv, '__br.ride.steer > 0.4', 1500) is not None); turn(5)
             time.sleep(1); wifi(cut=True); time.sleep(1.5); check('S6 a brief disconnect is not even noticed', tv.evaluate('__br.mode') == 'ride' and ph.evaluate("document.getElementById('cover').hidden"))
+
+            # ---- a TV that is slow, or freezes for a moment
+            tv.set_viewport_size({'width': 320, 'height': 180})
+            tv.evaluate("() => { const s = __br.stage, f = s.render.bind(s); window.__slow = 0; s.render = (...a) => { f(...a); const e = performance.now() + window.__slow; while (performance.now() < e); }; }")
+            blamed = 0
+            for ms in (900, 1300, 2000, 2800, 1100, 1600):
+                tv.evaluate(f'window.__slow = {ms}'); time.sleep(0.1); tv.evaluate('window.__slow = 0'); time.sleep(1); blamed += tv.evaluate('__br.mode') != 'ride'
+            check('S5 a TV that freezes for a moment does not blame the phone', blamed == 0, f'{blamed} of 6 freezes, 0.9 to 2.8 s long')
+            tv.evaluate('window.__slow = 300'); time.sleep(2); t = lose_wifi()
+            check('S5 a very slow TV (3 pictures a second) still notices a lost phone in time', t is not None and t < 1.7, f'{t:.2f} s' if t else 'never')
+            wifi(drop=False); check('S6 and carries on', until(tv, "__br.mode === 'ride' && !__br.resuming", 9000) is not None); tv.evaluate('window.__slow = 0'); tv.set_viewport_size({'width': 960, 'height': 540}); time.sleep(0.5)
 
             wifi(delay=100, jitter=60); check('S10 weak Wi-Fi is shown on the phone and the TV', until(ph, "/Weak Wi-Fi/.test(document.getElementById('ride-msg').textContent)", 9000) is not None and until(tv, "document.getElementById('weak').classList.contains('on')", 4000) is not None); shot(tv, 'tv-weak-wifi')
             wifi(delay=0, jitter=0)

@@ -26,7 +26,7 @@ async function tvPage(port, room) {                            // what the TV pa
     if (m.t === 'peers') c.cockpit.set(m.ids);
     if (m.t === 'i' && c.cockpit.hear(m.id)) { c.x = m.x; c.at = Date.now(); if (c.paused) { c.back = Date.now(); c.paused = null; } }
   };
-  c.timer = setInterval(() => { if (c.closed) { clearInterval(c.timer); return; } if (c.riding && !c.paused && c.cockpit.quiet(1 / 60)) c.paused = Date.now(); }, 1000 / 60);
+  c.timer = setInterval(() => { if (c.closed) { clearInterval(c.timer); return; } if (c.riding && !c.paused && c.cockpit.quiet()) c.paused = Date.now(); }, 1000 / 60);
   c.state = setInterval(() => { if (c.closed) clearInterval(c.state); else c.send({ t: 's', st: 'ride' }); }, 100);
   await until(() => c.find('welcome')); c.code = c.find('welcome').room; return c;
 }

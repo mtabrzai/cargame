@@ -69,7 +69,7 @@
     $('pausetitle').textContent = link ? 'Waiting for your phone…' : 'Paused';
     $('pausetext').textContent = link ? 'The ride carries on by itself when the phone is back. Or press OK on the TV remote to ride without it.' : 'Press RESUME on your phone, or OK on the TV remote';
   }
-  function unpause() { if (mode !== 'paused') return; mode = 'ride'; pausedBy = ''; resume = 1.8; cockpit.silence = 0; show(); push(true); }
+  function unpause() { if (mode !== 'paused') return; mode = 'ride'; pausedBy = ''; resume = 1.8; cockpit.fresh(); show(); push(true); }
   function phoneIsBack() {                                     // only straight after losing it; later someone should say they are ready
     if (mode !== 'paused' || pausedBy !== 'link') return;
     if (performance.now() - pausedAt < 90000) unpause(); else { pausedBy = 'phone'; renderPause(); push(true); }
@@ -197,20 +197,21 @@
   }
 
   // ---------- main loop ----------
-  let wasResuming = false;
+  let wasResuming = false, slow = 0;
   function frame(now) {
     requestAnimationFrame(frame); if (!track) return;
-    const dt = last ? Math.min(0.1, (now - last) / 1000) : 0.016; last = now;
+    const real = last ? (now - last) / 1000 : 0.016, dt = Math.min(0.1, real); last = now;
     let r = demo;
     if (ride && mode !== 'lobby') {
       r = ride;
       if (keysHeld() || !cockpit.driver) {                     // the TV remote steers when it is used, or when there is no phone
         const t = (keys.ArrowRight ? 1 : 0) - (keys.ArrowLeft ? 1 : 0); r.steer += (t * 0.8 - r.steer) * Math.min(1, 10 * dt); r.brake = !!keys.ArrowDown;
       }
-      if (mode === 'ride' && r.status !== 'finish' && cockpit.quiet(dt) && now - keyAt > 3000) pause('link');   // never ride on alone
+      const busy = Math.max(real, slow) * 1000; slow = real;   // the last two pictures: one slow moment must not be blamed on the phone
+      if (mode === 'ride' && r.status !== 'finish' && now - keyAt > 3000 && cockpit.quiet(busy)) pause('link');   // never ride on alone
       if (q.has('bot') && r.status === 'ride') { cockpit.take(null); SIM.autopilot(r); }
       if (mode !== 'paused') {
-        if (resume > 0) { wasResuming = true; const a = Math.ceil(resume / 0.6); resume -= dt; const b = Math.ceil(resume / 0.6); if (b > 0 && (a !== b || resume + dt >= 1.8)) { big(b); sound.event({ k: 'tick' }); } }
+        if (resume > 0) { wasResuming = true; const a = Math.ceil(resume / 0.6), step = Math.min(real, 0.6); resume -= step; const b = Math.ceil(resume / 0.6); if (b > 0 && (a !== b || resume + step >= 1.8)) { big(b); sound.event({ k: 'tick' }); } }
         else { if (wasResuming) { wasResuming = false; send({ t: 'e', k: 'on' }); } r.update(dt); }
       }
       handle(r.events.splice(0)); hud(dt); sound.ride(r, mode === 'ride' && resume <= 0);
@@ -224,5 +225,5 @@
   if (store.get('mute')) sound.setMuted(true);
   sel = Math.max(0, TR.DEFS.findIndex((d) => d.id === q.get('track')));
   sound.unlock(); sound.playSong(TR.DEFS[sel].id); show(); connect(savedCode()); load(sel, () => { if (q.has('auto')) start(); }); requestAnimationFrame(frame);
-  window.__br = { get ride() { return ride; }, get mode() { return mode; }, get track() { return track; }, get code() { return room; }, get pausedBy() { return pausedBy; }, get resuming() { return resume > 0; }, cockpit, stage, sound };
+  window.__br = { get ride() { return ride; }, get mode() { return mode; }, get track() { return track; }, get code() { return room; }, get pausedBy() { return pausedBy; }, get pausedAt() { return Date.now() - performance.now() + pausedAt; }, get resuming() { return resume > 0; }, cockpit, stage, sound };
 })();

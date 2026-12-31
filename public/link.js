@@ -9,7 +9,7 @@
     attempt: 1500,  // and each one gets this long
     away: 20000,    // phone put away for this long: stop talking to the TV
     tap: 5000,      // a button pressed while reconnecting still counts for this long
-    quiet: 0.7,     // TV: seconds without steering before the ride pauses
+    quiet: 700,     // TV: this long without steering, and the ride pauses
   };
   const now = () => (root.performance || Date).now();
 
@@ -100,13 +100,14 @@
   // ---------- TV side ----------
   // Which phone is steering, and is it still there?
   class Cockpit {
-    constructor() { this.phones = []; this.driver = null; this.silence = 0; this.signals = {}; }
+    constructor() { this.phones = []; this.driver = null; this.heardAt = 0; }
     here() { return !!this.driver && this.phones.indexOf(this.driver) >= 0; }
-    set(ids) { const was = this.here(); this.phones = ids; const is = this.here(); if (is && !was) this.silence = 0; return is === was ? '' : is ? 'back' : 'gone'; }
-    take(id) { this.driver = id || null; this.silence = 0; }
-    hear(id) { if (!this.driver) this.driver = id; if (id !== this.driver) return false; this.silence = 0; return true; }
-    // Counts frames, not the clock, so a slow moment on the TV is not mistaken for a silent phone
-    quiet(dt) { if (!this.driver) return false; this.silence += Math.min(dt, 0.1); return this.silence > T.quiet; }
+    set(ids) { const was = this.here(); this.phones = ids; const is = this.here(); if (is && !was) this.fresh(); return is === was ? '' : is ? 'back' : 'gone'; }
+    take(id) { this.driver = id || null; this.fresh(); }
+    fresh() { this.heardAt = now() + 1000; }                  // a phone that is only just starting gets a second more
+    hear(id) { if (!this.driver) this.driver = id; if (id !== this.driver) return false; this.heardAt = Math.max(this.heardAt, now()); return true; }
+    // busy: how long the TV was just too busy to listen (ms). What the phone said meanwhile may still be waiting in line
+    quiet(busy) { return !!this.driver && now() - this.heardAt > Math.max(T.quiet, T.quiet - 200 + (busy || 0)); }
   }
 
   const api = { T, PhoneLink, Cockpit };

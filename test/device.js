@@ -86,7 +86,7 @@ function healthy() {
 }
 
 async function tvOnly() {
-  const { PhoneLink } = require('../public/link.js'), port = 18080; about();
+  const { Worker } = require('worker_threads'), port = 18080; about();
   adb('uninstall', TV); check('S12 the TV app installs', /Success/.test(adb('install', '-r', '-g', `${APK}/tv/debug/app-tv-debug.apk`))); sh('input', 'keyevent', '82'); sh('logcat', '-c');
   sh('am', 'start', '-n', `${TV}/${ACT}`); adb('forward', `tcp:${port}`, 'tcp:8080');
   const get = (p) => new Promise((r) => { const q = http.get({ host: '127.0.0.1', port, path: p }, (a) => { let b = ''; a.on('data', (d) => (b += d)); a.on('end', () => r(b)); }); q.on('error', () => r('')); q.setTimeout(3000, () => q.destroy()); });
@@ -95,20 +95,24 @@ async function tvOnly() {
   const ready = await tv.until('window.__tooOld === true || !!(window.__br && __br.track && __br.code)', 120000); await wait(2500); await gotIt(); shot('tv-1-menu');
   if (await tv.ev('window.__tooOld')) { check('T8 an outdated web engine is explained instead of showing a black screen', /newer web engine/.test(await tv.ev('document.body.innerText'))); healthy(); done(); }
   check('S12 the TV app starts and shows a code', ready !== null, sec(ready));
-  let x = 0, talk = true; const link = new PhoneLink({ base: `http://127.0.0.1:${port}`, id: 'devicetest1', change() {}, message() {} }); link.join([await tv.ev('__br.code')]); setInterval(() => { if (talk) link.steer(x, 0); }, 20);
+const phone = new Worker(`const { parentPort } = require('worker_threads'), { PhoneLink } = require(${JSON.stringify(require('path').resolve('public/link.js'))}); let x = 0, talk = true;
+    const link = new PhoneLink({ base: 'http://127.0.0.1:${port}', id: 'devicetest1', change() {}, message() {} }); setInterval(() => { if (talk) link.steer(x, 0); }, 20);
+    parentPort.on('message', (m) => { if (m.code) link.join([m.code]); if (m.press) link.press(...m.press); if ('x' in m) x = m.x; if ('talk' in m) talk = m.talk; });`, { eval: true });
+  phone.postMessage({ code: await tv.ev('__br.code') });
   check('S12 a phone pairs with the code', (await tv.until('__br.cockpit.phones.length === 1', 8000)) !== null);
-  link.press('track', 2); check('S7 choosing a track on the phone changes the TV', (await tv.until("__br.track.id === 'desert'", 60000)) !== null);
-  link.press('start'); const go = await tv.until("!!__br.ride && __br.ride.status === 'ride' && __br.ride.v > 8", 90000); check('S7 START on the phone starts the ride', go !== null, sec(go));
+  phone.postMessage({ press: ['track', 2] }); check('S7 choosing a track on the phone changes the TV', (await tv.until("__br.track.id === 'desert'", 60000)) !== null);
+  phone.postMessage({ press: ['start'] }); const go = await tv.until("!!__br.ride && __br.ride.status === 'ride' && __br.ride.v > 8", 90000); check('S7 START on the phone starts the ride', go !== null, sec(go));
   await drawnWorld();
   await tv.ev('__br.ride.items.forEach((i) => { i.gone = true; })');
-  x = 0.7; let t = await tv.until('__br.ride.steer > 0.6 && __br.ride.lean > 0.2', 6000); check('S12 steering right: the bike leans right', t !== null, sec(t)); shot('tv-2-riding');
-  x = -0.7; t = await tv.until('__br.ride.steer < -0.6 && __br.ride.lean < -0.2', 6000); check('S12 steering left: the bike leans left', t !== null, sec(t)); x = 0;
-  talk = false; t = await tv.until("__br.mode === 'paused' && __br.pausedBy === 'link'", 8000); check('S5 phone goes silent: the ride pauses', t !== null, sec(t)); await wait(800); shot('tv-3-waiting');
-  talk = true; t = await tv.until("__br.mode === 'ride'", 8000); check('S6 phone is back: the ride carries on by itself', t !== null, sec(t)); await wait(2500);
+  phone.postMessage({ x: 0.7 }); let t = await tv.until('__br.ride.steer > 0.6 && __br.ride.lean > 0.2', 15000); check('S12 steering right: the bike leans right', t !== null, sec(t)); shot('tv-2-riding');
+  phone.postMessage({ x: -0.7 }); t = await tv.until('__br.ride.steer < -0.6 && __br.ride.lean < -0.2', 15000); check('S12 steering left: the bike leans left', t !== null, sec(t)); phone.postMessage({ x: 0 }); await wait(800);
+  phone.postMessage({ talk: false }); t = await tv.until("__br.mode === 'paused' && __br.pausedBy === 'link'", 8000); check('S5 phone goes silent: the ride pauses', t !== null, sec(t)); await wait(800); shot('tv-3-waiting');
+  phone.postMessage({ talk: true }); t = await tv.until("__br.mode === 'ride'", 8000); check('S6 phone is back: the ride carries on by itself', t !== null, sec(t)); await wait(2500);
   await tv.ev("window.__keys = []; addEventListener('keydown', (e) => __keys.push(e.key + ' ' + e.keyCode))");
   sh('input', 'keyevent', 'KEYCODE_DPAD_DOWN'); await wait(700);   // on a device with a touchscreen the first press only leaves touch mode
   sh('input', 'keyevent', 'KEYCODE_DPAD_CENTER'); t = await tv.until("__br.mode === 'paused'", 6000); sh('input', 'keyevent', 'BACK'); const l = await tv.until("__br.mode === 'lobby'", 6000); check('S12 TV remote: OK pauses, Back returns to the menu', t !== null && l !== null, `OK ${sec(t)}, Back ${sec(l)}, keys seen by the page: ${await tv.ev('__keys.join()')}`);
-  console.log('pictures per second on this virtual device:', Math.round(1000 / (await tv.ev('__br.stage.ms'))), '| WebGL2:', await tv.ev('__br.stage.renderer.capabilities.isWebGL2'));
+  const f0 = await tv.ev('__br.stage.renderer.info.render.frame'), at = Date.now(); await wait(3000);
+  console.log('pictures per second on this virtual device:', (((await tv.ev('__br.stage.renderer.info.render.frame')) - f0) / (Date.now() - at) * 1000).toFixed(1), '| WebGL2:', await tv.ev('__br.stage.renderer.capabilities.isWebGL2'));
   healthy(); done();
 }
 
