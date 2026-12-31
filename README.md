@@ -31,9 +31,9 @@ explains the Fire TV step by step. With a computer, `adb install <file>` works f
 
 Uninstall an older version first: each build is signed with a new test key. The files in `apk/` are still the old 2D game.
 
-**Publishing a new version:** raise `versionCode` and `versionName` in `android/app/build.gradle`, then push a tag with the same
-number (`git tag v2.2 && git push origin v2.2`). GitHub builds both apps, tries them on four Android versions and publishes
-exactly those files if everything passes.
+**Publishing a new version:** raise `versionCode` and `versionName` in `android/app/build.gradle` and push. GitHub builds both
+apps and tries them on five virtual devices. If everything passes, exactly those files wait in a draft on the Releases page that
+only the owner can see. Choose Edit, then **Publish release**.
 
 ## Play
 

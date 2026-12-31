@@ -12,7 +12,7 @@ description: Re-verify the Bike Ride 3D game (mtabrzai/cargame) against requirem
 3. **Run `npm test`.** It fails if a requirement has no test, then checks rules, tilt and both servers. Needs Node 22+, and a JDK for the Fire TV server (a SKIP line means it was not tested).
 4. **Run `npm run playtest`** and look at the pictures, using the playtest-bike-game skill.
 5. **After pushing, read the "Try them on Android" jobs on GitHub.** They install the real apps on several Android versions. Their logs hold the pictures as `IMG name n base64` lines.
-   A version tag (`v2.2`) publishes the tested apps for everyone. Only push one when the owner asks for it.
+   When all pass, the tested apps wait as a draft on the Releases page. Publishing it is the owner's own button press.
 6. **If `server.js` changed, change `MiniServer.java` the same way**, and the reverse. Game rules live only in `public/`.
 7. **Report** as three short lists: failing (with ID), passing (count is enough), and needs a person. Never report a `person` item as passed unless someone tried it on real devices and said so.
 

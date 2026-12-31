@@ -1,12 +1,11 @@
 name: Build APKs (Fire TV + phone)
 
 # Every push builds both apps, then uses them on virtual Android devices like a person would.
-# Pushing a version tag (v2.1, v2.2, ...) does the same and then publishes exactly those tested files
-# on the Releases page. Nothing is published without a tag, or if any check fails.
+# If everything passes and this version is not published yet, exactly those tested files wait in a draft on the
+# Releases page. Only the owner sees the draft, and nothing is public until the owner presses "Publish release".
 on:
   push:
     branches: [main, "vibe/**", "claude/**"]
-    tags: ["v*"]
   pull_request:
   workflow_dispatch:
 
@@ -15,7 +14,7 @@ permissions:
 
 concurrency:
   group: apps-${{ github.ref }}
-  cancel-in-progress: ${{ github.ref_type == 'branch' }}
+  cancel-in-progress: true
 
 jobs:
   build:
@@ -23,10 +22,6 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-
-      - name: The tag must match the version inside the apps
-        if: github.ref_type == 'tag'
-        run: grep -F "versionName \"${GITHUB_REF_NAME#v}\"" android/app/build.gradle
 
       - uses: actions/setup-java@v4
         with:
@@ -147,9 +142,9 @@ jobs:
           # virtual devices have a bad moment now and then: one failure gets a second try
           node test/device.js ${{ matrix.test }} 2>&1 || (echo '--- second try' && node test/device.js ${{ matrix.test }} 2>&1)
 
-  publish:
-    name: Publish on the Releases page
-    if: github.ref_type == 'tag'
+  release:
+    name: Get the release ready (draft)
+    if: github.event_name == 'push'
     needs: [build, device]
     runs-on: ubuntu-latest
     permissions:
@@ -165,17 +160,23 @@ jobs:
           name: bike-ride-apks
           path: apps
 
-      - name: Publish
+      - name: Put them in a draft that only the owner can see and publish
         run: |
+          V="v$(sed -nE 's/.*versionName "([^"]+)".*/\1/p' android/app/build.gradle)"
+          if gh api "repos/$GITHUB_REPOSITORY/releases/tags/$V" --silent 2>/dev/null; then
+            echo "$V is already published, and published files never change. Raise versionCode and versionName for a new version."
+            exit 0
+          fi
           sha256sum apps/*.apk
-          gh release create "$GITHUB_REF_NAME" apps/br-remote.apk apps/bike-ride-tv.apk \
-            --verify-tag --title "Bike Ride 3D ${GITHUB_REF_NAME#v}" --notes-file .github/release-notes.md
-
-      - name: Download them again, like anyone would
-        env:
-          GH_TOKEN: ""
-        run: |
-          for f in br-remote.apk bike-ride-tv.apk; do
-            curl -fsSL --retry 6 --retry-all-errors -o "/tmp/$f" "https://github.com/$GITHUB_REPOSITORY/releases/latest/download/$f"
-            cmp "/tmp/$f" "apps/$f" && echo "PASS: $f downloads from the public link and is the tested file"
-          done
+          if gh release view "$V" --json isDraft > /dev/null 2>&1; then   # keeps the text, in case the owner changed it
+            gh release upload "$V" apps/br-remote.apk apps/bike-ride-tv.apk --clobber
+            gh release edit "$V" --draft --target "$GITHUB_SHA"
+          else
+            gh release create "$V" apps/br-remote.apk apps/bike-ride-tv.apk --draft --target "$GITHUB_SHA" \
+              --title "Bike Ride 3D ${V#v}" --notes-file .github/release-notes.md
+          fi
+          gh release download "$V" --dir again
+          for f in br-remote.apk bike-ride-tv.apk; do cmp "again/$f" "apps/$f" && echo "PASS: $f in the draft is the tested file"; done
+          URL=$(gh release view "$V" --json url --jq .url)
+          echo "Draft: $URL"
+          echo "**$V is ready.** The owner can publish it: [open the draft]($URL), choose Edit, then Publish release." >> "$GITHUB_STEP_SUMMARY"
