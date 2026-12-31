@@ -12,8 +12,15 @@ concurrency:
 
 jobs:
   device:
+    name: Android ${{ matrix.name }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: "11 (like current Fire TVs)", image: "system-images;android-30;default;x86_64" }
+          - { name: "15 (like current phones)", image: "system-images;android-35;google_apis;x86_64" }
     env:
       ANDROID_AVD_HOME: /home/runner/.android/avd
     steps:
@@ -42,9 +49,9 @@ jobs:
           echo "$SDK/platform-tools" >> "$GITHUB_PATH"
           echo "$SDK/emulator" >> "$GITHUB_PATH"
           yes | "$BIN/sdkmanager" --licenses > /dev/null || true
-          "$BIN/sdkmanager" "platform-tools" "emulator" "platforms;android-34" "build-tools;34.0.0" "system-images;android-30;default;x86_64" > /dev/null
+          "$BIN/sdkmanager" "platform-tools" "emulator" "platforms;android-34" "build-tools;34.0.0" "${{ matrix.image }}" > /dev/null
           mkdir -p "$ANDROID_AVD_HOME"
-          echo no | "$BIN/avdmanager" create avd -n bike -k "system-images;android-30;default;x86_64" -d pixel_3a --force
+          echo no | "$BIN/avdmanager" create avd -n bike -k "${{ matrix.image }}" -d pixel_3a --force
           ls "$ANDROID_AVD_HOME"
 
       - name: Build both apps
@@ -56,10 +63,10 @@ jobs:
       - name: Start the virtual device
         run: |
           nohup emulator -avd bike -no-window -no-audio -no-boot-anim -no-snapshot -camera-back none -gpu swiftshader_indirect -memory 3072 -cores 4 > /tmp/emulator.log 2>&1 &
-          timeout 300 adb wait-for-device shell 'while [ "$(getprop sys.boot_completed)" != "1" ]; do sleep 1; done' || (tail -40 /tmp/emulator.log; exit 1)
+          timeout 420 adb wait-for-device shell 'while [ "$(getprop sys.boot_completed)" != "1" ]; do sleep 1; done' || (tail -40 /tmp/emulator.log; exit 1)
           adb shell getprop ro.build.version.release
 
       - name: Pair and ride
         run: |
           pip install --quiet --break-system-packages pillow
-          REPORT_ONLY=1 node test/device.js
+          REPORT_ONLY=1 node test/device.js 2>&1

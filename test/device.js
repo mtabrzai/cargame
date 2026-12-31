@@ -46,7 +46,7 @@ const hold = (turn, flipped) => { const a = (turn * Math.PI) / 180, s = flipped 
 const sec = (t) => (t === null ? 'never' : t.toFixed(1) + ' s');
 
 (async () => {
-  console.log('android', sh('getprop', 'ro.build.version.sdk'), '| webview', (sh('dumpsys', 'package', 'com.android.webview').match(/versionName=(\S+)/) || [])[1]);
+  console.log('android', sh('getprop', 'ro.build.version.sdk'), '| webview', (sh('dumpsys', 'webviewupdate').match(/Current WebView package[^\n]*?, ([\d.]+)\)/) || [])[1]);
   for (const [n, f] of [['tv', 'tv'], ['phone', 'remote']]) { adb('uninstall', f === 'tv' ? TV : PHONE); check(`S12 the ${n} app installs`, /Success/.test(adb('install', '-r', '-g', `${APK}/${f}/debug/app-${f}-debug.apk`))); }
   for (const k of ['window_animation_scale', 'transition_animation_scale', 'animator_duration_scale']) sh('settings', 'put', 'global', k, '0');
   sh('input', 'keyevent', '82'); sh('settings', 'put', 'global', 'overlay_display_devices', '640x360/160'); await wait(3000);
@@ -79,11 +79,14 @@ const sec = (t) => (t === null ? 'never' : t.toFixed(1) + ' s');
     hold(0, flipped); await wait(4000);
   }
 
+  const motor = sh('dumpsys', 'vibrator') + sh('dumpsys', 'vibrator_manager'); check('H9 the phone app makes the phone vibrate', /com\.bikeride\.remote/.test(motor));
+  check('H9 the phone cannot fall asleep during a ride', sh('dumpsys', 'window', 'windows').split(/Window #\d+/).some((w) => /com\.bikeride\.remote/.test(w) && /KEEP_SCREEN_ON/.test(w)));
+
   // ---- things that happen in real life
   await clear(); sh('input', 'keyevent', 'BACK'); let t = await tv.until("__br.mode === 'paused'", 6000); check('S7 Back on the phone pauses instead of quitting', t !== null && /^\d+$/.test(sh('pidof', PHONE)), sec(t));
   await ph.until("!document.getElementById('pause-panel').hidden", 4000); await ph.tap('#resume-btn'); t = await tv.until("__br.mode === 'ride'", 6000); check('S7 RESUME carries on', t !== null, sec(t)); await wait(2500);
-  sh('input', 'keyevent', 'HOME'); t = await tv.until("__br.mode === 'paused'", 6000); check('S7 leaving the phone app pauses the ride', t !== null, sec(t)); await wait(1500);
-  startPhone(); t = await ph.until("__brRemote.link.state === 'on' && !document.getElementById('pause-panel').hidden", 15000); check('S7 coming back shows the same paused ride', t !== null, sec(t)); shot('6-phone-paused');
+  sh('input', 'keyevent', 'HOME'); t = await tv.until("__br.mode === 'paused'", 6000); check('S7 leaving the phone app pauses the ride', t !== null && (await tv.ev('__br.pausedBy')) === 'phone', `${sec(t)}, paused by: ${await tv.ev('__br.pausedBy')}`); await wait(1500);
+  startPhone(); t = await ph.until("__brRemote.link.state === 'on' && !document.getElementById('pause-panel').hidden", 15000); check('S7 coming back shows the same paused ride', t !== null, sec(t)); await wait(1500); shot('6-phone-paused');
 
   sh('am', 'force-stop', PHONE); ph.forget(); await wait(1500); startPhone();
   t = await ph.until("!!window.__brRemote && __brRemote.link.state === 'on' && !!__brRemote.state", 30000); check('S2 phone app closed and opened again: connects by itself, no code', t !== null, sec(t));

@@ -35,7 +35,7 @@ People hold the phone sideways and **upright, like watching a movie**, with both
 | H6 | "Straight" is set to how the player holds the phone at GO, and can be reset with one button | unit, play |
 | H7 | A comfortable wrist turn (30 degrees) gives full steering | unit |
 | H8 | Brake works with either thumb, is big enough to hit without looking, and sits in from the edge so gripping does not press it | play |
-| H9 | The phone vibrates for crashes, coins, jumps and the start, and never goes to sleep mid-ride | person |
+| H9 | The phone vibrates for crashes, coins, jumps and the start, and never goes to sleep mid-ride | device, person |
 | H10 | Feels natural for a whole ride: no arm strain, no fighting the bike | person |
 
 ## Phone and TV in sync
