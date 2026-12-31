@@ -19,8 +19,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: "11 (like current Fire TVs)", image: "system-images;android-30;default;x86_64" }
-          - { name: "15 (like current phones)", image: "system-images;android-35;google_apis;x86_64" }
+          - { name: "11 (Fire OS 8), both apps", image: "system-images;android-30;default;x86_64", test: "" }
+          - { name: "15 (current phones), both apps", image: "system-images;android-35;google_apis;x86_64", test: "" }
+          - { name: "9 (Fire OS 7), TV app", image: "system-images;android-28;default;x86_64", test: "tv" }
+          - { name: "7.1 (Fire OS 6), TV app", image: "system-images;android-25;google_apis;x86_64", test: "tv" }
     env:
       ANDROID_AVD_HOME: /home/runner/.android/avd
     steps:
@@ -69,4 +71,4 @@ jobs:
       - name: Pair and ride
         run: |
           pip install --quiet --break-system-packages pillow
-          REPORT_ONLY=1 node test/device.js 2>&1
+          REPORT_ONLY=1 node test/device.js ${{ matrix.test }} 2>&1

@@ -2,6 +2,7 @@
 // The 3D world: low-poly, everything built from code so it works offline on the TV.
 // Static scenery is merged into chunks along the road to keep draw calls low on a Fire TV Stick.
 (function () {
+  if (window.__tooOld) return;
   const THREE = window.THREE, TR = window.BRTracks;
   const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
   const smooth = (a, b, x) => { const t = clamp((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };

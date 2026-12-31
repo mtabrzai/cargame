@@ -56,6 +56,7 @@ Pairing should feel like it isn't there: open both apps and ride. On the screen,
 | S10 | The phone and TV say so when the Wi-Fi is weak | play |
 | S11 | A button pressed while the phone is reconnecting still counts | link |
 | S12 | The real apps pair, steer the right way round and reconnect on a real Android system | device |
+| S13 | A phone or TV that is put away does not stay on or keep searching: the phone may sleep 3 minutes after the last touch, the TV after 10 | link, device |
 
 ## TV, sound and connection
 
@@ -68,5 +69,5 @@ Pairing should feel like it isn't there: open both apps and ride. On the screen,
 | T5 | Playable with the Fire TV remote alone | play |
 | T6 | Works without internet: nothing is loaded from outside | link |
 | T7 | The Node server and the server inside the Fire TV app behave the same | link |
-| T8 | Smooth on a real Fire TV Stick (picture detail drops automatically if needed) | person |
+| T8 | Smooth on a real Fire TV Stick (picture detail drops automatically if needed); a TV that is too old says so instead of staying black | device, person |
 | T9 | Sound is clear and well balanced on real TV speakers | person |

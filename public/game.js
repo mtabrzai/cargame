@@ -1,9 +1,11 @@
 'use strict';
 // TV side: menu, ride, HUD, results. The game runs here; the phone sends steering and brake.
 (() => {
+  if (window.__tooOld) return;
   const $ = (id) => document.getElementById(id), TR = window.BRTracks, SIM = window.BRSim;
   const q = new URLSearchParams(location.search);
-  const sound = new window.BRSound(), stage = new window.BRScene.Stage($('game')), cockpit = new window.BRLink.Cockpit();
+  const sound = new window.BRSound(), cockpit = new window.BRLink.Cockpit(); let stage;
+  try { stage = new window.BRScene.Stage($('game')); } catch (e) { $('loading').textContent = 'This TV cannot show 3D graphics right now. Restart the TV and try again.'; $('loading').className = 'on'; throw e; }
   let mode = 'lobby', sel = 0, track = null, ride = null, demo = null, ws = null, room = '', ip = '';
   let last = 0, sentAt = 0, keyAt = -1e9, resume = 0, popT = 0, resultInfo = null, loadTimer = 0, loading = false;
   let pausedBy = '', pausedAt = 0, replaced = false, weakUntil = 0;
@@ -111,6 +113,7 @@
       if (m.w && (m.id === cockpit.driver || mode === 'lobby')) weakUntil = performance.now() + 4000;
       if (mode === 'lobby') renderPair();
     } else if (m.t === 'a') {
+      activeAt = performance.now();
       if (m.a === 'start' && (mode === 'lobby' || mode === 'result')) start(m.id);
       else if (m.a === 'restart' && mode !== 'lobby') start(m.id);
       else if (m.a === 'track') choose(+m.n || 0);
@@ -132,7 +135,7 @@
 
   // ---------- TV remote / keyboard ----------
   addEventListener('keydown', (e) => {
-    sound.unlock(); const k = e.key === 'MediaPlayPause' ? 'Enter' : e.key, ok = k === 'Enter' || k === ' ';
+    sound.unlock(); activeAt = performance.now(); const k = e.key === 'MediaPlayPause' ? 'Enter' : e.key, ok = k === 'Enter' || k === ' ';
     if (['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', ' ', 'Enter'].includes(k)) e.preventDefault();
     if (e.repeat) return; keys[k] = true; if (keysHeld()) keyAt = performance.now();
     if (replaced) { if (ok) { replaced = false; connect(room); renderPair(); } return; }
@@ -146,7 +149,12 @@
   addEventListener('pointerdown', () => sound.unlock());
   addEventListener('resize', () => stage.resize());
   document.addEventListener('visibilitychange', () => { if (document.hidden) { pause('tv'); if (sound.ctx) sound.ctx.suspend(); } else if (sound.ctx) sound.ctx.resume(); push(true); });
-  setInterval(push, 400);                                      // the phone keeps hearing from us even when nothing is being drawn
+  // The phone keeps hearing from us even when nothing is being drawn. And the TV may go to sleep after 10 idle minutes.
+  let activeAt = performance.now(), awake = null;
+  setInterval(() => {
+    push(); const t = performance.now(); if (mode === 'ride') activeAt = t;
+    const on = t - activeAt < 600000; if (on !== awake && typeof app.awake === 'function') app.awake(on); awake = on;
+  }, 400);
   window.__brBack = () => { if (mode === 'ride') { pause('tv'); return true; } if (mode === 'paused' || mode === 'result') { toLobby(); return true; } return false; };
 
   // ---------- HUD ----------

@@ -7,6 +7,7 @@
     dead: 1500,     // no answer for this long: the link is gone, even if nobody said so
     knock: 400,     // looking for the TV again: a new attempt this often, without waiting for the old ones to fail
     attempt: 1500,  // and each one gets this long
+    away: 20000,    // phone put away for this long: stop talking to the TV
     tap: 5000,      // a button pressed while reconnecting still counts for this long
     quiet: 0.7,     // TV: seconds without steering before the ride pauses
   };
@@ -15,9 +16,10 @@
   // ---------- phone side ----------
   // state: idle | joining | on | lost (had it, getting it back) | wait (TV app not open yet) | code (needs the code)
   class PhoneLink {
-    // o: { base: 'http://192.168.1.5:8080', id, change(state), message(m), WebSocket?, fetch? }
+    // o: { base: 'http://192.168.1.5:8080', id, change(state), message(m), hidden?(), WebSocket?, fetch? }
     constructor(o) {
       this.o = o; this.WS = o.WebSocket || root.WebSocket; this.get = o.fetch || ((...a) => root.fetch(...a));
+      this.hidden = o.hidden || (() => false); this.awayAt = 0;
       this.state = 'idle'; this.since = now(); this.code = null; this.codes = []; this.why = '';
       this.ws = null; this.turn = 0; this.held = null; this.seen = 0; this.beat = 0; this.times = [];
     }
@@ -40,6 +42,7 @@
       const knock = () => {
         if (turn !== this.turn) return;
         this.timer = setTimeout(knock, now() - this.since > 60000 ? T.knock * 5 : T.knock);
+        if (this.hidden()) return;                             // phone put away: save its battery, check() starts again at once
         const stop = new AbortController(), limit = setTimeout(() => stop.abort(), T.attempt), done = () => clearTimeout(limit);
         this.get(this.o.base + '/healthz', { cache: 'no-store', signal: stop.signal }).then((r) => { done(); if (r.ok && turn === this.turn) this.enter(); }, done);
       };
@@ -76,6 +79,8 @@
 
     ping() {
       const t = now(), slept = t - this.beat > T.ping * 3; this.beat = t;
+      this.awayAt = this.hidden() ? this.awayAt || t : 0;
+      if (this.awayAt && t - this.awayAt > T.away) return;     // put away for a while: let the TV drop us, coming back takes a blink
       if (slept) this.seen = t - T.dead + 700;                 // the phone was asleep: ask first, judge after 0.7 s
       else if (t - this.seen > T.dead) { this.lost(); return; }
       this.raw({ t: 'p', n: Math.round(t * 10) / 10 });

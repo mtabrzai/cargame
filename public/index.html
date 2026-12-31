@@ -46,6 +46,15 @@
 
   <section id="paused" hidden><h2 id="pausetitle">Paused</h2><p id="pausetext"></p></section>
 
+  <!-- Written for very old browser engines on purpose: explains the problem instead of showing a black screen -->
+  <script>
+    (function () {
+      var ok = true;
+      try { new Function('var f = async function () { var a = { ...{} }; try { } catch { } };'); if (!window.AbortController || !window.WebSocket) ok = false; } catch (e) { ok = false; }
+      window.__tooOld = !ok;
+      if (!ok) document.body.innerHTML = '<div style="position:absolute;top:0;left:0;right:0;bottom:0;background:#0d1322;color:#f8f6f0;font:700 24px sans-serif;padding:15% 10%">Bike Ride needs a newer web engine.<br><br>On this TV, open the Appstore, search for \"Amazon WebView\" and update it. Then open Bike Ride again.</div>';
+    })();
+  </script>
   <script src="vendor/three.min.js"></script>
   <script src="tracks.js"></script>
   <script src="sim.js"></script>

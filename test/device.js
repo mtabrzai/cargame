@@ -1,7 +1,8 @@
 'use strict';
 // Installs both real apps on an Android device or emulator and uses them like a person would: real taps, real
 // tilt sensor, real network. The TV app runs on a second (simulated) screen, the phone app on the main one.
-//   node test/device.js        (needs adb, one running emulator, and both debug APKs built)
+//   node test/device.js        both apps (Android 10 or newer; needs adb, one running emulator, both debug APKs built)
+//   node test/device.js tv     only the TV app, for older Android like older Fire TVs. The phone's real link code runs on this computer
 // Test names start with the requirement they prove (requirements.md).
 const { execFileSync, spawnSync } = require('child_process');
 const fs = require('fs'), http = require('http');
@@ -43,10 +44,51 @@ class App {                                                   // looks inside th
 }
 const tv = new App(TV, 9301), ph = new App(PHONE, 9302);
 const hold = (turn, flipped) => { const a = (turn * Math.PI) / 180, s = flipped ? -9.81 : 9.81; adb('emu', 'sensor', 'set', 'acceleration', `${(s * Math.cos(a)).toFixed(2)}:${(s * Math.sin(a)).toFixed(2)}:0`); };
+// Android itself shows "Viewing full screen" the first time an app fills the screen. Tap "Got it", like anyone would.
+async function gotIt() {
+  for (let i = 0; i < 4; i++) {
+    if (!/ImmersiveModeConfirmation/.test(sh('dumpsys', 'window', 'windows'))) return;
+    sh('uiautomator', 'dump', '/sdcard/ui.xml'); const b = sh('cat', '/sdcard/ui.xml').match(/text="Got it"[^>]*bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"/);
+    if (b) sh('input', 'tap', String((+b[1] + +b[3]) / 2), String((+b[2] + +b[4]) / 2)); else { const s = sh('wm', 'size').match(/(\d+)x(\d+)/), w = Math.max(+s[1], +s[2]), h = Math.min(+s[1], +s[2]); sh('input', 'tap', String(Math.round(w * 0.7354)), String(Math.round(h * 0.4839))); }
+    await wait(1200);
+  }
+}
 const sec = (t) => (t === null ? 'never' : t.toFixed(1) + ' s');
 
+const about = () => console.log('android', sh('getprop', 'ro.build.version.sdk'), '| webview', (sh('dumpsys', 'webviewupdate').match(/Current WebView package[^\n]*?, ([\d.]+)\)/) || sh('dumpsys', 'package', 'com.google.android.webview').match(/versionName=(\S+)/) || [])[1]);
+const done = () => { console.log(fails ? `\n${fails} FAILED` : '\nALL DEVICE CHECKS PASSED'); process.exit(process.env.REPORT_ONLY ? 0 : fails ? 1 : 0); };
+function healthy() {
+  const crash = adb('logcat', '-b', 'crash', '-d').split('\n').filter((l) => /bikeride|FATAL/.test(l)); check('S12 no app crashed', crash.length === 0, crash.slice(0, 6).join(' / ') || 'no crashes');
+  const errs = adb('logcat', '-d', '-s', 'chromium:*').split('\n').filter((l) => /Uncaught|SyntaxError|TypeError/.test(l)); check('S12 no errors on any page', errs.length === 0, errs.slice(0, 4).join(' / ') || 'none');
+}
+
+async function tvOnly() {
+  const { PhoneLink } = require('../public/link.js'), port = 18080; about();
+  adb('uninstall', TV); check('S12 the TV app installs', /Success/.test(adb('install', '-r', '-g', `${APK}/tv/debug/app-tv-debug.apk`))); sh('input', 'keyevent', '82'); sh('logcat', '-c');
+  sh('am', 'start', '-n', `${TV}/${ACT}`); adb('forward', `tcp:${port}`, 'tcp:8080');
+  const get = (p) => new Promise((r) => { const q = http.get({ host: '127.0.0.1', port, path: p }, (a) => { let b = ''; a.on('data', (d) => (b += d)); a.on('end', () => r(b)); }); q.on('error', () => r('')); q.setTimeout(3000, () => q.destroy()); });
+  let up = ''; for (let i = 0; i < 90 && !up; i++) { up = await get('/tv'); await wait(500); } check('S12 the game server inside the TV app is running', up.startsWith('BIKERIDE 1'), up);
+  check('S12 the TV listens for phones and keeps the Wi-Fi awake', /bikeride:find/.test(sh('dumpsys', 'wifi')) || /bikeride/.test(sh('dumpsys', 'wifi')));
+  const ready = await tv.until('window.__tooOld === true || !!(window.__br && __br.track && __br.code)', 120000); await wait(2500); shot('tv-1-menu');
+  if (await tv.ev('window.__tooOld')) { check('T8 an outdated web engine is explained instead of showing a black screen', /newer web engine/.test(await tv.ev('document.body.innerText'))); healthy(); done(); }
+  check('S12 the TV app starts and shows a code', ready !== null, sec(ready));
+  let x = 0, talk = true; const link = new PhoneLink({ base: `http://127.0.0.1:${port}`, id: 'devicetest1', change() {}, message() {} }); link.join([await tv.ev('__br.code')]); setInterval(() => { if (talk) link.steer(x, 0); }, 20);
+  check('S12 a phone pairs with the code', (await tv.until('__br.cockpit.phones.length === 1', 8000)) !== null);
+  link.press('track', 2); check('S7 choosing a track on the phone changes the TV', (await tv.until("__br.track.id === 'desert'", 60000)) !== null);
+  link.press('start'); const go = await tv.until("!!__br.ride && __br.ride.status === 'ride' && __br.ride.v > 8", 90000); check('S7 START on the phone starts the ride', go !== null, sec(go));
+  await tv.ev('__br.ride.items.forEach((i) => { i.gone = true; })');
+  x = 0.7; let t = await tv.until('__br.ride.steer > 0.6 && __br.ride.lean > 0.2', 6000); check('S12 steering right: the bike leans right', t !== null, sec(t)); shot('tv-2-riding');
+  x = -0.7; t = await tv.until('__br.ride.steer < -0.6 && __br.ride.lean < -0.2', 6000); check('S12 steering left: the bike leans left', t !== null, sec(t)); x = 0;
+  talk = false; t = await tv.until("__br.mode === 'paused' && __br.pausedBy === 'link'", 8000); check('S5 phone goes silent: the ride pauses', t !== null, sec(t)); await wait(800); shot('tv-3-waiting');
+  talk = true; t = await tv.until("__br.mode === 'ride'", 8000); check('S6 phone is back: the ride carries on by itself', t !== null, sec(t)); await wait(2500);
+  sh('input', 'keyevent', 'KEYCODE_DPAD_CENTER'); t = await tv.until("__br.mode === 'paused'", 6000); sh('input', 'keyevent', 'BACK'); const l = await tv.until("__br.mode === 'lobby'", 6000); check('S12 TV remote: OK pauses, Back returns to the menu', t !== null && l !== null);
+  console.log('pictures per second on this virtual device:', Math.round(1000 / (await tv.ev('__br.stage.ms'))), '| WebGL2:', await tv.ev('__br.stage.renderer.capabilities.isWebGL2'));
+  healthy(); done();
+}
+
 (async () => {
-  console.log('android', sh('getprop', 'ro.build.version.sdk'), '| webview', (sh('dumpsys', 'webviewupdate').match(/Current WebView package[^\n]*?, ([\d.]+)\)/) || [])[1]);
+  if (process.argv[2] === 'tv') { await tvOnly(); return; }
+  about();
   for (const [n, f] of [['tv', 'tv'], ['phone', 'remote']]) { adb('uninstall', f === 'tv' ? TV : PHONE); check(`S12 the ${n} app installs`, /Success/.test(adb('install', '-r', '-g', `${APK}/${f}/debug/app-${f}-debug.apk`))); }
   for (const k of ['window_animation_scale', 'transition_animation_scale', 'animator_duration_scale']) sh('settings', 'put', 'global', k, '0');
   sh('input', 'keyevent', '82'); sh('settings', 'put', 'global', 'overlay_display_devices', '640x360/160'); await wait(3000);
@@ -59,6 +101,7 @@ const sec = (t) => (t === null ? 'never' : t.toFixed(1) + ' s');
   startTv(); const tvUp = await tv.until('!!(window.__br && __br.track && __br.code)', 90000); check('S12 the TV app starts and shows a code', tvUp !== null, sec(tvUp));
   const found = await ph.until("!!window.__brRemote && !document.getElementById('code-screen').hidden", 40000);
   check('S1 the phone finds the TV by itself, although it was opened first', found !== null, sec(found) + ' after the TV was ready'); shot('2-phone-enter-code');
+  await gotIt();
   const code = await tv.ev('__br.code'); for (const c of code || '') { await ph.tap(`#pad [data-c="${c}"]`); await wait(150); }
   const paired = await ph.until("!document.getElementById('menu-screen').hidden && __brRemote.link.state === 'on'", 15000);
   check('S12 entering the code pairs them', paired !== null && (await tv.ev('__br.cockpit.phones.length')) === 1, sec(paired)); await wait(1500); shot('3-phone-menu');
@@ -94,6 +137,9 @@ const sec = (t) => (t === null ? 'never' : t.toFixed(1) + ' s');
   startTv(); await tv.until('!!(window.__br && __br.track && __br.code)', 90000); t = await ph.until("__brRemote.link.state === 'on' && !document.getElementById('menu-screen').hidden", 30000);
   check('S2 TV app closed and opened again: the phone connects by itself, same code', t !== null && (await tv.ev('__br.code')) === code, sec(t));
 
+  const awake = (pkg) => sh('dumpsys', 'window', 'windows').split(/Window #\d+/).some((w) => w.includes(`${pkg}/`) && /KEEP_SCREEN_ON/.test(w));
+  const on = awake(PHONE); await ph.ev('Android.awake(false)'); await wait(800); check('S13 the screen may sleep when nobody plays', on && !awake(PHONE)); await ph.ev('Android.awake(true)');
+
   // ---- the TV remote on the real TV app
   const before = await tv.ev('__br.track.index'); sh('input', '-d', tvScreen, 'keyevent', 'KEYCODE_DPAD_RIGHT'); t = await tv.until(`__br.track.index !== ${before}`, 30000);
   sh('input', '-d', tvScreen, 'keyevent', 'KEYCODE_DPAD_CENTER'); const ok = await tv.until("__br.mode === 'ride'", 30000); check('S12 the TV remote chooses a track and starts a ride', t !== null && ok !== null, `${sec(t)}, ${sec(ok)}`);
@@ -103,7 +149,5 @@ const sec = (t) => (t === null ? 'never' : t.toFixed(1) + ' s');
   sh('am', 'start', '-n', `${TV}/${ACT}`); await tv.until('!!(window.__br && __br.track && __br.code)', 90000); await wait(3000); shot('8-tv-menu');
   sh('input', 'keyevent', 'KEYCODE_DPAD_CENTER'); await tv.until("!!__br.ride && __br.ride.status === 'ride' && __br.ride.v > 20", 60000); shot('9-tv-riding');
 
-  const crash = adb('logcat', '-b', 'crash', '-d').split('\n').filter((l) => /bikeride|FATAL/.test(l)); check('S12 neither app crashed', crash.length === 0, crash.slice(0, 6).join(' / ') || 'no crashes');
-  const errs = adb('logcat', '-d', '-s', 'chromium:*').split('\n').filter((l) => /Uncaught|SyntaxError|TypeError/.test(l)); check('S12 no errors on either page', errs.length === 0, errs.slice(0, 4).join(' / ') || 'none');
-  console.log(fails ? `\n${fails} FAILED` : '\nALL DEVICE CHECKS PASSED'); process.exit(process.env.REPORT_ONLY ? 0 : fails ? 1 : 0);
+  healthy(); done();
 })().catch((e) => { console.log('FAIL: S12 the test itself stopped:', e.stack); process.exit(process.env.REPORT_ONLY ? 0 : 1); });

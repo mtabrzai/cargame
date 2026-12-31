@@ -120,6 +120,10 @@ class MainActivity : AppCompatActivity() {
         @JavascriptInterface
         fun findTv() = runOnUiThread { if (!tvMode && connectScreen.visibility != View.VISIBLE) this@MainActivity.findTv(quietly = true) }
 
+        /** The page decides: the screen stays on while someone plays, and may sleep when nobody does */
+        @JavascriptInterface
+        fun awake(on: Boolean) = runOnUiThread { keepScreenOn(on) }
+
         /** "120,40,200" = shake, pause, shake (milliseconds) */
         @JavascriptInterface
         fun buzz(pattern: String) {
@@ -139,7 +143,7 @@ class MainActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         // tilting never touches the screen, so without this the phone would go to sleep mid-ride
-        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        keepScreenOn(true)
         fullScreen()
         setContentView(R.layout.activity_main)
 
@@ -253,6 +257,7 @@ class MainActivity : AppCompatActivity() {
                 }
                 round++
                 if (round == 2 && !quietly) runOnUiThread { if (search == mine) explain() }
+                if (round == 60 && !quietly) runOnUiThread { if (search == mine) keepScreenOn(false) } // a few minutes without a TV
                 Thread.sleep(500)
             }
         }
@@ -311,6 +316,7 @@ class MainActivity : AppCompatActivity() {
     private fun open(tv: Discovery.TvInfo) {
         search++
         choosing = false
+        keepScreenOn(true)
         prefs.edit().putString("tv", tv.address()).apply()
         showConnect(getString(R.string.connecting_to, tv.name))
         load("http://${tv.address()}/remote")
@@ -359,6 +365,11 @@ class MainActivity : AppCompatActivity() {
                 multicastLock?.let { if (it.isHeld) it.release() }
             }
         } catch (e: Exception) { /* the game still works, just less snappy */ }
+    }
+
+    private fun keepScreenOn(on: Boolean) {
+        if (on) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
     }
 
     // Back pauses a ride first (easy to hit by accident while gripping the phone), then leaves

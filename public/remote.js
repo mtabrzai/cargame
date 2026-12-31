@@ -2,6 +2,7 @@
 // Phone side: the handlebar. The player looks at the TV, so everything here works without looking.
 // The connection itself lives in link.js; this file shows it and feeds it.
 (() => {
+  if (window.__tooOld) return;
   const $ = (id) => document.getElementById(id), TILT = window.BRTilt, DEFS = window.BRTracks.DEFS;
   const app = window.Android || {}, can = (f) => typeof app[f] === 'function', clock = () => performance.now();
   const native = can('tiltSupported') && app.tiltSupported(), steering = new TILT.Steering(), brakes = new Set();
@@ -16,7 +17,7 @@
   const known = () => store.get('codes').split(',').filter((c) => /^[A-Z2-9]{4}$/.test(c));
 
   let st = null, typed = '', byHand = false, straight = false, x = 0, arrow = 0, tiltAt = -1e9, sentAt = 0, lastX = 9, lastB = -1, startAt = -1e9, soughtAt = 0, told = 0;
-  const link = new window.BRLink.PhoneLink({ base: location.origin, id: myId, change: () => view(), message: onMsg });
+  const link = new window.BRLink.PhoneLink({ base: location.origin, id: myId, change: () => view(), message: onMsg, hidden: () => document.hidden });
   const buzz = (p) => { try { if (!p) return; if (can('buzz')) app.buzz(String(p)); else if (navigator.vibrate) navigator.vibrate(p); } catch (e) { /* no vibration */ } };
   const riding = () => !!st && (st.st === 'ride' || st.st === 'paused'), mine = () => !!st && (!st.d || st.d === myId), tilted = () => clock() - tiltAt < 1500;
 
@@ -35,7 +36,15 @@
     if (native) return;
     try { if (!document.fullscreenElement) await document.documentElement.requestFullscreen(); } catch (e) { /* optional */ }
     try { await screen.orientation.lock('landscape'); } catch (e) { /* optional */ }
-    try { await navigator.wakeLock.request('screen'); } catch (e) { /* optional */ }
+    try { if (!wake) wake = await navigator.wakeLock.request('screen'); } catch (e) { /* optional */ }
+  }
+  // The screen stays on while riding and for 3 minutes after the last touch, not all night
+  let wake = null, touchedAt = clock(), awake = null;
+  addEventListener('pointerdown', () => { touchedAt = clock(); }, true);
+  function stayAwake() {
+    const t = clock(); if (link.state === 'on' && st && st.st === 'ride') touchedAt = t;
+    const on = t - touchedAt < 180000; if (on === awake) return; awake = on;
+    if (can('awake')) app.awake(on); else if (!on && wake) { try { wake.release(); } catch (e) { /* already */ } wake = null; }
   }
   function tell(now) {
     const inRide = !!st && st.st === 'ride' && mine(), inMenu = !!st && st.st === 'lobby' && tilted();   // in the menu the TV shows a small handlebar moving along
@@ -87,7 +96,7 @@
   function view() {
     const code = link.state === 'code' || link.state === 'idle' || (link.state === 'joining' && byHand), c = code ? null : cover();
     if (link.state === 'code' && byHand) { $('code-error').textContent = 'That code did not match. Check the TV.'; typed = ''; byHand = false; buzz([60, 40, 60]); }
-    $('code-text').textContent = link.state === 'joining' ? 'Connecting…' : link.renewed ? 'The TV has a new code. Enter it once.' : 'Enter the code on your TV. You only do this once.';
+    $('code-text').textContent = link.state === 'joining' ? (clock() - link.since < 5000 ? 'Connecting…' : 'Still trying. Is this phone on the same Wi-Fi as the TV?') : link.renewed ? 'The TV has a new code. Enter it once.' : 'Enter the code on your TV. You only do this once.';
     if (code) boxes();
     $('code-screen').hidden = !code;
     $('menu-screen').hidden = code || !st || riding(); $('ride-screen').hidden = code || !riding();
@@ -131,7 +140,7 @@
 
   // ---------- phone put away, picked up again, Wi-Fi back ----------
   document.addEventListener('visibilitychange', () => {
-    if (document.hidden) { if (st && st.st === 'ride' && mine()) link.press('pause'); } else { link.check(); if (riding()) holdScreen(); }
+    if (document.hidden) { wake = null; if (st && st.st === 'ride' && mine()) link.press('pause'); } else { touchedAt = clock(); link.check(); if (riding()) holdScreen(); }
   });
   addEventListener('online', () => link.check());
 
@@ -141,6 +150,7 @@
     tell();
   }, 33);
   setInterval(() => {
+    stayAwake();
     if (link.state !== 'on' || !st) {
       view();
       if (link.state === 'lost' && can('findTv') && clock() - link.since > 6000 && clock() - soughtAt > 12000) { soughtAt = clock(); app.findTv(); }   // the TV may have a new address

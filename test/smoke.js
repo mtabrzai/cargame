@@ -31,8 +31,8 @@ async function tvPage(port, room) {                            // what the TV pa
   await until(() => c.find('welcome')); c.code = c.find('welcome').room; return c;
 }
 function phone(port, id) {                                     // the real link code of the phone page
-  const p = { states: [], got: [] };
-  p.link = new PhoneLink({ base: `http://127.0.0.1:${port}`, id, change: (s) => { if (p.states[p.states.length - 1] !== s) p.states.push(s); }, message: (m) => p.got.push(m) });
+  const p = { states: [], got: [], away: false, knocks: 0 };
+  p.link = new PhoneLink({ base: `http://127.0.0.1:${port}`, id, hidden: () => p.away, fetch: (...a) => { p.knocks++; return fetch(...a); }, change: (s) => { if (p.states[p.states.length - 1] !== s) p.states.push(s); }, message: (m) => p.got.push(m) });
   p.hold = (f) => { p.timer = setInterval(() => p.link.steer(f(), 0), 20); };
   p.stop = () => { clearInterval(p.timer); p.link.stop(); }; return p;
 }
@@ -107,6 +107,9 @@ async function suite(label, port, start) {
     a.stop(); check('T4 TV is told when the phone app is closed', await until(() => tv.last('peers') && tv.last('peers').n === 0) !== null);
 
     const b = phone(port + 1, 'phoneB0001'); all.push(b); b.link.join([tv.code]); await until(() => b.link.state === 'on');
+    const keep = T.away; T.away = 300; b.away = true; const left = await until(() => tv.last('peers').n === 0 && b.link.state === 'lost', 9500), knocks = b.knocks; await wait(1500);
+    check('S13 phone put away: it stops talking to the TV and stops searching, to save its battery', left !== null && b.knocks === knocks, `${b.knocks - knocks} attempts in 1.5 s`);
+    T.away = keep; b.away = false; b.link.check(); const k = await until(() => b.link.state === 'on'); check('S13 picked up again: back in a blink', k !== null && k < 1000, `${k} ms`);
     const tv2 = await tvPage(port, tv.code); check('T4 the game opened on another screen: the first one is told, the phone stays', await until(() => tv.find('replaced') && tv.closed) !== null && await until(() => tv2.last('peers') && tv2.last('peers').n === 1) !== null && b.link.state === 'on');
     const old = tv2.code; tv2.send({ t: 'newcode' }); check('T3 "new code" on the TV: phones need the new one', await until(() => b.link.state === 'code') !== null && await until(() => tv2.last('welcome').room !== old) !== null && b.link.renewed);
     b.link.join([tv2.last('welcome').room]); check('T3 and it works', await until(() => b.link.state === 'on') !== null); tv2.ws.close();

@@ -20,7 +20,7 @@ one for beating the star time and one for collecting 60% of the coins.
 ## Install
 
 GitHub builds both apps on every push: open the latest [Actions run](https://github.com/mtabrzai/cargame/actions/workflows/build-apks.yml)
-and download `bike-ride-apks`. Install **both** (an old remote does not work with the new game):
+and download `bike-ride-apks`. Install **both**, they belong together:
 
 ```bash
 adb install bike-ride-tv.apk   # Fire TV
@@ -28,14 +28,22 @@ adb install br-remote.apk      # phone
 ```
 
 If Android refuses to update an older version, uninstall it first (each build is signed with a new test key).
+The files in `apk/` are still the old 2D game.
 
 ## Play
 
-1. Put the TV and phone on the same Wi-Fi and open **Bike Ride** on the TV. It shows a 4-letter code.
-2. Open **BR Remote**, tap **FIND TV**, **CONNECT**, and enter the code.
-3. Choose a track and press **START**. Hold the phone comfortably: however you hold it at GO counts as straight.
+1. Put the TV and phone on the same Wi-Fi. Open **Bike Ride** on the TV and **BR Remote** on the phone, in any order.
+2. The phone finds the TV by itself. The first time only, enter the 4-letter code from the TV.
+3. Turn the phone: the little handlebar in the TV menu turns with it. Choose a track and press **START**.
+   However you hold the phone at GO counts as straight.
 
-No phone at hand? The Fire TV remote works too: left/right steers, down brakes, OK pauses.
+From then on, opening both apps is enough.
+
+- **Wi-Fi drops out?** The ride pauses and carries on by itself when the phone is back.
+- **Another player?** Open BR Remote on a second phone. One phone steers at a time, the other can take over with one tap.
+- **Forget all phones:** press ▲ on the TV remote in the menu for a new code.
+- **No phone at hand?** The Fire TV remote works too: left/right steers, down brakes, OK pauses.
+- **Phone cannot find the TV?** Some guest networks keep devices apart. Use the normal home Wi-Fi, or type the address shown in the TV menu.
 
 ## Try it on a computer
 
@@ -45,14 +53,15 @@ Needs Node.js 18 or newer, nothing to install.
 node server.js     # TV page: http://localhost:8080/   phone page: http://<computer-ip>:8080/remote
 ```
 
-Phone browsers only allow tilt on secure (https) pages, so in a plain browser you get left/right buttons instead.
-Use the BR Remote app for tilt.
+The BR Remote app finds a computer running the game just like it finds a TV. Phone browsers only allow tilt on
+secure (https) pages, so in a plain browser you get left/right buttons instead.
 
 ## Checks
 
 ```bash
-npm test           # requirements list, rules, tracks, tilt, phone-TV link (Node 22+; a JDK also tests the Fire TV server)
-npm run playtest   # plays the game with a simulated phone and saves pictures (Python + Playwright)
+npm test             # requirements list, rules, tracks, tilt, and the phone-TV link over a simulated bad Wi-Fi (Node 22+, JDK)
+npm run playtest     # plays the game with a simulated phone and saves pictures (Python + Playwright)
+node test/device.js  # both real apps on an Android device or emulator (GitHub runs this on every push)
 ```
 
 [requirements.md](requirements.md) lists every requirement and how it is checked.
@@ -65,6 +74,7 @@ public/tracks.js    the four tracks and what is on them
 public/sim.js       riding physics and rules
 public/scene.js     3D world, bike, camera, effects (three.js, bundled)
 public/audio.js     engine, effects and music, all generated
+public/link.js      phone-TV connection: finding the way back, who steers, is the phone still there
 public/game.js      TV page        public/remote.js   phone page
 server.js           passes messages between TV and phone (MiniServer.java does the same inside the TV app)
 .claude/skills/     how to re-check requirements and playtest
