@@ -94,7 +94,8 @@ function healthy() {
 async function tvOnly() {
   const { Worker } = require('worker_threads'), port = 18080; about();
   adb('uninstall', TV); check('S12 the TV app installs', /Success/.test(adb('install', '-r', '-g', apk('tv')))); sh('input', 'keyevent', '82'); tidy(); sh('logcat', '-c');
-  sh('input', 'keyevent', 'HOME'); await wait(4000); shot('tv-0-home');
+  // the tile, where a TV lists its apps (a phone has no such list and stays on its home screen)
+  sh('input', 'keyevent', 'HOME'); await wait(4000); sh('am', 'start', '-a', 'android.intent.action.ALL_APPS'); await wait(4000); shot('tv-0-apps'); sh('input', 'keyevent', 'HOME'); await wait(1500);
   const tile = sh('monkey', '-p', TV, '-c', 'android.intent.category.LEANBACK_LAUNCHER', '1'); check('S12 the TV app can be opened from the home screen of a TV', /Events injected: 1/.test(tile), tile.split('\n').pop());
   adb('forward', `tcp:${port}`, 'tcp:8080');
   const get = (p) => new Promise((r) => { const q = http.get({ host: '127.0.0.1', port, path: p }, (a) => { let b = ''; a.on('data', (d) => (b += d)); a.on('end', () => r(b)); }); q.on('error', () => r('')); q.setTimeout(3000, () => q.destroy()); });
