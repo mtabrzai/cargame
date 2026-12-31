@@ -26,8 +26,9 @@ function badWifi(listen, target) {
         const now = Date.now(); at = Math.max(at, now + cfg.delay + Math.random() * cfg.jitter);
         if (at <= now) pass(d); else setTimeout(pass, at - now, d);
       });
-      from.on('end', () => { if (!link.dead) to.end(); });
-      from.on('close', () => { if (!link.dead) { to.destroy(); links.delete(link); } });
+      const after = (f) => { const go = () => { if (link.dead) return; if (cfg.hiccup || link.held.length) link.held.push(f); else setTimeout(f, Math.max(0, at - Date.now()) + 1); }; go(); };
+      from.on('end', () => after(() => to.end()));             // goodbye never overtakes what was said before
+      from.on('close', () => after(() => { to.destroy(); links.delete(link); }));
     }
   });
   return {

@@ -126,6 +126,12 @@ async function finding(out, startNode, startJava) {            // the phone app'
       r = look('sweep', '127.0.0.', '8080'); check(`S1 ${who}: found even if the router blocks asking`, r.n > 0 && r.ms < 5000, `${r.ms} ms`);
     } finally { proc.kill('SIGKILL'); await wait(300); }
   }
+  {                                                             // a TV with cable and Wi-Fi answers from two addresses; next door there is another TV
+    const s = require('dgram').createSocket({ type: 'udp4', reuseAddr: true }); await new Promise((r) => s.bind(8772, r));
+    s.on('message', (m, who) => { for (const [from, says] of [['127.0.0.1', '10.9.9.9'], ['127.0.0.2', '10.9.9.9'], ['127.0.0.3', '10.9.9.8']]) { const o = require('dgram').createSocket('udp4'); o.on('error', () => {}); o.bind(0, from, () => o.send(`BIKERIDE 1 ${says} 8080 ${says === '10.9.9.9' ? 'Living room' : 'Bedroom'}`, who.port, '127.0.0.1', () => o.close())); } });
+    const c = spawn('java', ['-cp', out, 'com.bikeride.tv.Discovery', 'everyone']); let said = ''; c.stdout.on('data', (d) => (said += d)); await until(() => /^\d+ /m.test(said), 12000); s.close();
+    check('S1 one TV with two addresses is offered once, two TVs are offered as two', (said.match(/Living room/g) || []).length === 1 && (said.match(/Bedroom/g) || []).length === 1, said.trim());
+  }
   const p = spawn('java', ['-cp', out, 'com.bikeride.tv.Discovery', 'wait'], { stdio: ['ignore', 'pipe', 'ignore'] }); let said = ''; p.stdout.on('data', (d) => (said += d));
   await wait(2500); const early = said, proc = startJava(), t = await until(() => /^1 /m.test(said), 9000); proc.kill('SIGKILL'); p.kill('SIGKILL');
   check('S1 phone looking first, TV opened later: found', early === '' && t !== null, `${t} ms after the TV app was opened`);

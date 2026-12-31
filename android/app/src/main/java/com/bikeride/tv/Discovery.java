@@ -141,10 +141,13 @@ public final class Discovery {
                 String[] f = line.split("\\s+", 5);
                 if (!line.startsWith(MiniServer.DISCOVER_REPLY_PREFIX) || f.length < 4) continue;
                 try {
-                    // Trust where the answer came from, not what it says: a TV can have more than one address
+                    // Use the address the answer came from: that one surely works. A TV with both cable and Wi-Fi answers
+                    // from two addresses but always names the same one, so that tells us it is one TV, not two.
                     String ip = p.getAddress().getHostAddress();
                     TvInfo tv = new TvInfo(ip, Integer.parseInt(f[3]), f.length > 4 ? f[4] : "Bike Ride TV");
-                    if (found.put(tv.address(), tv) == null && hurry) end = Math.min(end, System.currentTimeMillis() + 250);
+                    String same = (f[2].equals("0.0.0.0") ? ip : f[2]) + ":" + tv.port;
+                    if (!found.containsKey(same) && hurry) end = Math.min(end, System.currentTimeMillis() + 250);
+                    if (!found.containsKey(same) || ip.equals(f[2])) found.put(same, tv);
                 } catch (NumberFormatException ignored) { }
             }
         }
