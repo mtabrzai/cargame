@@ -1,16 +1,32 @@
 name: Build APKs (Fire TV + phone)
 
+# Every push builds both apps, then uses them on virtual Android devices like a person would.
+# Pushing a version tag (v2.1, v2.2, ...) does the same and then publishes exactly those tested files
+# on the Releases page. Nothing is published without a tag, or if any check fails.
 on:
   push:
     branches: [main, "vibe/**", "claude/**"]
+    tags: ["v*"]
   pull_request:
   workflow_dispatch:
 
+permissions:
+  contents: read
+
+concurrency:
+  group: apps-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref_type == 'branch' }}
+
 jobs:
   build:
+    name: Build both apps
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+
+      - name: The tag must match the version inside the apps
+        if: github.ref_type == 'tag'
+        run: grep -F "versionName \"${GITHUB_REF_NAME#v}\"" android/app/build.gradle
 
       - uses: actions/setup-java@v4
         with:
@@ -40,7 +56,7 @@ jobs:
           unzip -q gradle.zip -d /opt
           echo "/opt/gradle-8.5/bin" >> "$GITHUB_PATH"
 
-      - name: Generate debug keystore (so APKs are installable via adb)
+      - name: Generate debug keystore (so APKs are installable)
         run: |
           mkdir -p ~/.android
           keytool -genkeypair -v -keystore ~/.android/debug.keystore \
@@ -57,6 +73,7 @@ jobs:
           mkdir -p dist
           cp android/app/build/outputs/apk/tv/debug/app-tv-debug.apk dist/bike-ride-tv.apk
           cp android/app/build/outputs/apk/remote/debug/app-remote-debug.apk dist/br-remote.apk
+          sha256sum dist/*.apk
 
       - uses: actions/upload-artifact@v4
         with:
@@ -64,8 +81,100 @@ jobs:
           path: dist/*.apk
           retention-days: 30
 
-      - name: Summary
+  device:
+    name: Try them on Android ${{ matrix.name }}
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: "11 (Fire OS 8), both apps", image: "system-images;android-30;default;x86_64", test: "" }
+          - { name: "15 (current phones), both apps", image: "system-images;android-35;google_apis;x86_64", test: "" }
+          - { name: "9 (Fire OS 7), TV app", image: "system-images;android-28;google_apis;x86_64", test: "tv" }
+          - { name: "7.1 (Fire OS 6), TV app", image: "system-images;android-25;google_apis;x86_64", test: "tv" }
+    env:
+      ANDROID_AVD_HOME: /home/runner/.android/avd
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: The two apps that were just built
+        uses: actions/download-artifact@v4
+        with:
+          name: bike-ride-apks
+          path: apps
+
+      - name: Let the virtual device use the processor directly
         run: |
-          echo "Built APKs (download from the 'bike-ride-apks' artifact on this run):" >> "$GITHUB_STEP_SUMMARY"
-          echo "- bike-ride-tv.apk  → adb install on the Fire TV" >> "$GITHUB_STEP_SUMMARY"
-          echo "- br-remote.apk     → adb install on the phone" >> "$GITHUB_STEP_SUMMARY"
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          ls -l /dev/kvm
+
+      - name: Android tools and a virtual device
+        run: |
+          SDK="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
+          BIN="$SDK/cmdline-tools/latest/bin"
+          echo "$SDK/platform-tools" >> "$GITHUB_PATH"
+          echo "$SDK/emulator" >> "$GITHUB_PATH"
+          yes | "$BIN/sdkmanager" --licenses > /dev/null || true
+          "$BIN/sdkmanager" "platform-tools" "emulator" "${{ matrix.image }}" > /dev/null
+          mkdir -p "$ANDROID_AVD_HOME"
+          echo no | "$BIN/avdmanager" create avd -n bike -k "${{ matrix.image }}" -d pixel_3a --force
+
+      - name: Start the virtual device
+        run: |
+          nohup emulator -avd bike -no-window -no-audio -no-boot-anim -no-snapshot -camera-back none -gpu swiftshader_indirect -memory 3072 -cores 4 > /tmp/emulator.log 2>&1 &
+          timeout 420 adb wait-for-device shell 'while [ "$(getprop sys.boot_completed)" != "1" ]; do sleep 1; done' || (tail -40 /tmp/emulator.log; exit 1)
+
+      - name: Pair and ride
+        env:
+          APPS: apps
+        run: |
+          pip install --quiet --break-system-packages pillow
+          sha256sum apps/*.apk
+          # virtual devices have a bad moment now and then: one failure gets a second try
+          node test/device.js ${{ matrix.test }} 2>&1 || (echo '--- second try' && node test/device.js ${{ matrix.test }} 2>&1)
+
+  publish:
+    name: Publish on the Releases page
+    if: github.ref_type == 'tag'
+    needs: [build, device]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: The two apps that were just tested
+        uses: actions/download-artifact@v4
+        with:
+          name: bike-ride-apks
+          path: apps
+
+      - name: Publish
+        run: |
+          sha256sum apps/*.apk
+          gh release create "$GITHUB_REF_NAME" apps/br-remote.apk apps/bike-ride-tv.apk \
+            --verify-tag --title "Bike Ride 3D ${GITHUB_REF_NAME#v}" --notes-file .github/release-notes.md
+
+      - name: Download them again, like anyone would
+        env:
+          GH_TOKEN: ""
+        run: |
+          for f in br-remote.apk bike-ride-tv.apk; do
+            curl -fsSL --retry 6 --retry-all-errors -o "/tmp/$f" "https://github.com/$GITHUB_REPOSITORY/releases/latest/download/$f"
+            cmp "/tmp/$f" "apps/$f" && echo "PASS: $f downloads from the public link and is the tested file"
+          done

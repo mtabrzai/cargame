@@ -5,7 +5,7 @@
         android:name="android.software.leanback"
         android:required="true" />
 
-    <application>
+    <application android:banner="@drawable/banner">
         <activity android:name=".MainActivity">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />

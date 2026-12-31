@@ -19,16 +19,21 @@ one for beating the star time and one for collecting 60% of the coins.
 
 ## Install
 
-GitHub builds both apps on every push: open the latest [Actions run](https://github.com/mtabrzai/cargame/actions/workflows/build-apks.yml)
-and download `bike-ride-apks`. Install **both**, they belong together:
+You need both apps:
 
-```bash
-adb install bike-ride-tv.apk   # Fire TV
-adb install br-remote.apk      # phone
-```
+| Install on | App |
+|---|---|
+| Android phone | **[br-remote.apk](https://github.com/mtabrzai/cargame/releases/latest/download/br-remote.apk)** |
+| Fire TV | **[bike-ride-tv.apk](https://github.com/mtabrzai/cargame/releases/latest/download/bike-ride-tv.apk)** |
 
-If Android refuses to update an older version, uninstall it first (each build is signed with a new test key).
-The files in `apk/` are still the old 2D game.
+On the phone, tap the link and allow your browser to install it. The [Releases page](https://github.com/mtabrzai/cargame/releases)
+explains the Fire TV step by step. With a computer, `adb install <file>` works for both.
+
+Uninstall an older version first: each build is signed with a new test key. The files in `apk/` are still the old 2D game.
+
+**Publishing a new version:** raise `versionCode` and `versionName` in `android/app/build.gradle`, then push a tag with the same
+number (`git tag v2.2 && git push origin v2.2`). GitHub builds both apps, tries them on four Android versions and publishes
+exactly those files if everything passes.
 
 ## Play
 

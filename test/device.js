@@ -8,6 +8,8 @@ const { execFileSync, spawnSync } = require('child_process');
 const fs = require('fs'), http = require('http');
 const APK = 'android/app/build/outputs/apk', TV = 'com.bikeride.tv', PHONE = 'com.bikeride.remote', ACT = 'com.bikeride.tv.MainActivity';
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+// APPS = a folder with the two downloaded or published apps; otherwise the ones just built here with Gradle
+const apk = (which) => (process.env.APPS ? `${process.env.APPS}/${which === 'tv' ? 'bike-ride-tv' : 'br-remote'}.apk` : `${APK}/${which}/debug/app-${which}-debug.apk`);
 const adb = (...a) => { const r = spawnSync('adb', a, { encoding: 'utf8', timeout: 120000, maxBuffer: 1 << 26 }); return ((r.stdout || '') + (r.stderr || '')).trim(); };
 const sh = (...a) => adb('shell', ...a);
 let fails = 0;
@@ -87,7 +89,7 @@ function healthy() {
 
 async function tvOnly() {
   const { Worker } = require('worker_threads'), port = 18080; about();
-  adb('uninstall', TV); check('S12 the TV app installs', /Success/.test(adb('install', '-r', '-g', `${APK}/tv/debug/app-tv-debug.apk`))); sh('input', 'keyevent', '82'); sh('logcat', '-c');
+  adb('uninstall', TV); check('S12 the TV app installs', /Success/.test(adb('install', '-r', '-g', apk('tv')))); sh('input', 'keyevent', '82'); sh('logcat', '-c');
   sh('am', 'start', '-n', `${TV}/${ACT}`); adb('forward', `tcp:${port}`, 'tcp:8080');
   const get = (p) => new Promise((r) => { const q = http.get({ host: '127.0.0.1', port, path: p }, (a) => { let b = ''; a.on('data', (d) => (b += d)); a.on('end', () => r(b)); }); q.on('error', () => r('')); q.setTimeout(3000, () => q.destroy()); });
   let up = ''; for (let i = 0; i < 90 && !up; i++) { up = await get('/tv'); await wait(500); } check('S12 the game server inside the TV app is running', up.startsWith('BIKERIDE 1'), up);
@@ -119,7 +121,7 @@ const phone = new Worker(`const { parentPort } = require('worker_threads'), { Ph
 (async () => {
   if (process.argv[2] === 'tv') { await tvOnly(); return; }
   about();
-  for (const [n, f] of [['tv', 'tv'], ['phone', 'remote']]) { adb('uninstall', f === 'tv' ? TV : PHONE); check(`S12 the ${n} app installs`, /Success/.test(adb('install', '-r', '-g', `${APK}/${f}/debug/app-${f}-debug.apk`))); }
+  for (const [n, f] of [['tv', 'tv'], ['phone', 'remote']]) { adb('uninstall', f === 'tv' ? TV : PHONE); check(`S12 the ${n} app installs`, /Success/.test(adb('install', '-r', '-g', apk(f)))); }
   for (const k of ['window_animation_scale', 'transition_animation_scale', 'animator_duration_scale']) sh('settings', 'put', 'global', k, '0');
   sh('input', 'keyevent', '82'); sh('settings', 'put', 'global', 'overlay_display_devices', '640x360/160'); await wait(3000);
   const tvScreen = [...sh('dumpsys', 'display').matchAll(/mDisplayId=(\d+)/g)].map((m) => m[1]).find((i) => i !== '0') || '0';
@@ -188,6 +190,9 @@ const phone = new Worker(`const { parentPort } = require('worker_threads'), { Ph
   sh('am', 'force-stop', PHONE); sh('am', 'force-stop', TV); sh('settings', 'put', 'global', 'overlay_display_devices', 'null'); await wait(2500); tv.forget();
   sh('am', 'start', '-n', `${TV}/${ACT}`); await tv.until('!!(window.__br && __br.track && __br.code)', 90000); await wait(3000); shot('9-tv-menu');
   sh('input', 'keyevent', 'KEYCODE_DPAD_CENTER'); await tv.until("!!__br.ride && __br.ride.status === 'ride' && __br.ride.v > 20", 60000); shot('10-tv-riding');
+
+  // ---- name and icon, the way Android shows them
+  for (const [n, pkg] of [['11-phone-app-info', PHONE], ['12-tv-app-info', TV]]) { sh('am', 'start', '-a', 'android.settings.APPLICATION_DETAILS_SETTINGS', '-d', `package:${pkg}`); await wait(3500); shot(n); sh('input', 'keyevent', 'BACK'); }
 
   healthy(); done();
 })().catch((e) => { console.log('FAIL: S12 the test itself stopped:', e.stack); process.exit(process.env.REPORT_ONLY ? 0 : 1); });
