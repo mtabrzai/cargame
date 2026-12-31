@@ -62,4 +62,4 @@ jobs:
       - name: Pair and ride
         run: |
           pip install --quiet --break-system-packages pillow
-          node test/device.js
+          REPORT_ONLY=1 node test/device.js

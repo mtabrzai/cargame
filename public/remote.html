@@ -10,15 +10,18 @@
   <link rel="icon" href="data:,">
 </head>
 <body class="remote">
-  <section id="connect-screen">
-    <h1>Bike Ride <em>3D</em></h1>
-    <p>Enter the code shown on your TV</p>
-    <input id="code-input" maxlength="4" autocomplete="off" autocapitalize="characters" autocorrect="off" spellcheck="false" placeholder="····" aria-label="Code from the TV">
-    <button id="join-btn" class="go">Connect</button>
-    <div id="conn-error" role="alert"></div>
+  <section id="code-screen" hidden>
+    <div class="ask">
+      <h1>Bike Ride <em>3D</em></h1>
+      <p id="code-text">Enter the code on your TV</p>
+      <div id="boxes" role="status" aria-label="Code so far"><b></b><b></b><b></b><b></b></div>
+      <p id="code-error" role="alert"></p>
+    </div>
+    <div id="pad"></div>
   </section>
 
   <section id="menu-screen" hidden>
+    <div class="top"><span id="link-line">Connected to the TV</span><button id="tv-btn" class="plain" hidden>Choose another TV</button></div>
     <div id="result-line" hidden></div>
     <div id="tracks"></div>
     <div class="row">
@@ -34,21 +37,32 @@
       <div class="stats"><b id="r-speed">0</b><span>km/h</span></div>
       <div id="wheel"><i></i></div>
       <div id="ride-msg">Look at the TV</div>
-      <div id="arrows" hidden><button id="left-btn">◀</button><button id="right-btn">▶</button></div>
+      <div id="arrows" hidden><button id="left-btn" aria-label="Steer left">◀</button><button id="right-btn" aria-label="Steer right">▶</button></div>
       <div class="row small"><button id="center-btn" class="ghost">Set straight</button><button id="pause-btn" class="ghost">Pause</button></div>
       <div class="progress"><i id="r-prog"></i></div>
     </div>
     <button class="pad right" data-brake>BRAKE</button>
-    <div id="pause-panel" hidden>
+    <div id="pause-panel" class="panel" hidden>
       <h2>Paused</h2>
       <button id="resume-btn" class="go">RESUME</button>
       <div class="row"><button id="restart-btn" class="ghost">Start again</button><button id="tracks-btn" class="ghost">Choose track</button><button id="pause-mute" class="ghost">Sound on</button></div>
     </div>
+    <div id="other-panel" class="panel" hidden>
+      <h2>Another phone is steering</h2>
+      <button id="take-btn" class="go">Steer with this phone</button>
+    </div>
   </section>
+
+  <div id="cover" class="panel" role="status" hidden>
+    <h2 id="cover-title"></h2>
+    <p id="cover-text"></p>
+    <div class="row"><button id="cover-tv" class="ghost" hidden>Choose another TV</button></div>
+  </div>
 
   <div id="rotate"><b>Turn your phone sideways</b><span>Hold it like you are watching a movie</span></div>
   <script src="tilt.js"></script>
   <script src="tracks.js"></script>
+  <script src="link.js"></script>
   <script src="remote.js"></script>
 </body>
 </html>

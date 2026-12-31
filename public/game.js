@@ -3,11 +3,16 @@
 (() => {
   const $ = (id) => document.getElementById(id), TR = window.BRTracks, SIM = window.BRSim;
   const q = new URLSearchParams(location.search);
-  const sound = new window.BRSound(), stage = new window.BRScene.Stage($('game'));
-  let mode = 'lobby', sel = 0, track = null, ride = null, demo = null, ws = null, room = '', ip = '', peers = 0, usedPhone = false;
-  let last = 0, sentAt = 0, inputAt = 0, resume = 0, popT = 0, resultInfo = null, loadTimer = 0;
+  const sound = new window.BRSound(), stage = new window.BRScene.Stage($('game')), cockpit = new window.BRLink.Cockpit();
+  let mode = 'lobby', sel = 0, track = null, ride = null, demo = null, ws = null, room = '', ip = '';
+  let last = 0, sentAt = 0, keyAt = -1e9, resume = 0, popT = 0, resultInfo = null, loadTimer = 0, loading = false;
+  let pausedBy = '', pausedAt = 0, replaced = false, weakUntil = 0;
   const keys = {};
   const store = { get(k) { try { return localStorage.getItem(k); } catch (e) { return null; } }, set(k, v) { try { localStorage.setItem(k, v); } catch (e) { /* private mode */ } } };
+  // The pairing code outlives the app, so phones that know it connect by themselves next time
+  const app = window.Android || {}, inApp = typeof app.recall === 'function';
+  const savedCode = () => (inApp ? app.recall('code') : store.get('code3d')) || '';
+  const saveCode = (c) => { if (inApp) app.remember('code', c); else store.set('code3d', c); };
   const fmt = (t) => Math.floor(t / 60) + ':' + ('0' + (t % 60).toFixed(1)).slice(-4);
   const best = (id) => { const v = parseFloat(store.get('best3d.' + id)); return isFinite(v) ? v : null; };
   const starsOf = (id) => parseInt(store.get('stars3d.' + id) || '0', 10);
@@ -16,10 +21,10 @@
   function load(i, then) {
     clearTimeout(loadTimer);
     if (track && track.index === i) { if (then) then(); return; }
-    $('loading').classList.add('on');
-    loadTimer = setTimeout(() => {                            // let the "building" text paint first
-      track = TR.build(i); stage.setTrack(track); newDemo(); drawMapBase(); last = 0;
-      $('loading').classList.remove('on'); if (then) then();
+    $('loading').classList.add('on'); loading = true; push(true);
+    loadTimer = setTimeout(() => {                            // let the "building" text paint first, and tell the phone
+      track = TR.build(i); stage.setTrack(track); newDemo(); drawMapBase(); last = 0; loading = false;
+      $('loading').classList.remove('on'); if (then) then(); else push(true);
     }, 60);
   }
   function newDemo() { demo = new SIM.Ride(track); demo.count = 0.01; demo.safe = 1e9; }
@@ -30,25 +35,43 @@
   }
   function renderLobby() {
     $('cards').innerHTML = TR.DEFS.map((d, i) => `<div class="card ${d.id}${i === sel ? ' on' : ''}"><div class="art"></div><h3>${d.name}</h3><p>${d.tag}</p><div class="meta"><span>${'★'.repeat(starsOf(d.id))}${'☆'.repeat(3 - starsOf(d.id))}</span><span>${best(d.id) ? fmt(best(d.id)) : ['Easy', 'Medium', 'Hard'][d.level - 1]}</span></div></div>`).join('');
-    $('code').textContent = room || '····';
-    $('pairtext').textContent = peers ? 'Phone connected. Choose a track, then press START on the phone.'
-      : 'Open the BR Remote app on your phone' + (ip ? ` (TV address ${ip}:${location.port || 80})` : '') + ' and enter this code.';
-    $('pair').classList.toggle('ok', peers > 0);
+    renderPair();
+  }
+  function renderPair() {
+    const n = cockpit.phones.length;
+    $('code').textContent = room || '····'; $('pair').classList.toggle('ok', n > 0);
+    $('pairtext').textContent = replaced ? 'The game was opened on another screen. Press OK to use this one.'
+      : n > 1 ? `${n} phones connected. Whoever presses START steers.`
+      : n && performance.now() < weakUntil ? 'Phone connected, but its Wi-Fi is weak. Move closer to the router for smooth steering.'
+      : n ? 'Phone connected. Turn it and watch the handlebar here. Choose a track, then press START.'
+      : 'Open the BR Remote app on your phone. It finds this TV by itself. The first time, enter this code.';
+    $('address').textContent = n || replaced || !ip ? '' : `If it cannot find the TV: ${ip}:${location.port || 80}`;
   }
   function choose(i) {
     if (mode !== 'lobby' && mode !== 'result') return;
     sel = ((i % 4) + 4) % 4; mode = 'lobby'; sound.event({ k: 'pick' }); show(); sound.playSong(TR.DEFS[sel].id);
     clearTimeout(loadTimer); loadTimer = setTimeout(() => load(sel), 350); push(true);
   }
-  function start() {
-    sound.unlock(); usedPhone = false;
-    load(sel, () => { ride = new SIM.Ride(track); resultInfo = null; mode = 'ride'; resume = 0; sound.playSong(track.id); stage.camD = 0; show(); push(true); });
+  function start(phone) {
+    sound.unlock();
+    load(sel, () => { ride = new SIM.Ride(track); resultInfo = null; mode = 'ride'; resume = 0; pausedBy = ''; cockpit.take(phone); sound.playSong(track.id); stage.camD = 0; show(); push(true); });
   }
-  function pause(why) {
-    if (mode !== 'ride' || ride.status === 'finish') return;
-    mode = 'paused'; $('pausetext').textContent = why || 'Press RESUME on your phone, or OK on the TV remote'; show(); push(true);
+  // by: 'link' = the phone went quiet (carries on by itself when it is back), 'phone' or 'tv' = someone pressed pause
+  function pause(by) {
+    const change = mode === 'paused' && pausedBy === 'link' && by !== 'link';   // someone decided: do not carry on by itself
+    if (!change && (mode !== 'ride' || ride.status === 'finish')) return;
+    mode = 'paused'; pausedBy = by; pausedAt = performance.now(); show(); renderPause(); push(true);
   }
-  function unpause() { if (mode !== 'paused') return; mode = 'ride'; resume = 1.8; show(); push(true); }
+  function renderPause() {
+    const link = pausedBy === 'link';
+    $('pausetitle').textContent = link ? 'Waiting for your phone…' : 'Paused';
+    $('pausetext').textContent = link ? 'The ride carries on by itself when the phone is back. Or press OK on the TV remote to ride without it.' : 'Press RESUME on your phone, or OK on the TV remote';
+  }
+  function unpause() { if (mode !== 'paused') return; mode = 'ride'; pausedBy = ''; resume = 1.8; cockpit.silence = 0; show(); push(true); }
+  function phoneIsBack() {                                     // only straight after losing it; later someone should say they are ready
+    if (mode !== 'paused' || pausedBy !== 'link') return;
+    if (performance.now() - pausedAt < 90000) unpause(); else { pausedBy = 'phone'; renderPause(); push(true); }
+  }
   function toLobby() { mode = 'lobby'; ride = null; newDemo(); show(); push(true); }
 
   function finished() {
@@ -69,29 +92,39 @@
     ws = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/ws');
     ws.onopen = () => send({ t: 'hello', role: 'display', room: code || '' });
     ws.onmessage = (ev) => { let m; try { m = JSON.parse(ev.data); } catch (e) { return; } onMsg(m); };
-    const mine = ws; ws.onclose = () => { if (ws === mine) setTimeout(() => connect(room), 1200); };
+    const mine = ws; ws.onclose = () => { if (ws === mine) setTimeout(() => { if (ws === mine) connect(room); }, 300); };
   }
   function onMsg(m) {
-    if (m.t === 'welcome') { room = m.room; ip = m.ip || ''; if (mode === 'lobby') renderLobby(); push(true); }
+    if (m.t === 'welcome') { room = m.room; ip = m.ip || ''; replaced = false; saveCode(room); if (mode === 'lobby') renderPair(); push(true); }
+    else if (m.t === 'replaced') { ws = null; replaced = true; pause('tv'); if (mode === 'lobby') renderPair(); }
     else if (m.t === 'peers') {
-      const lost = m.n < peers; peers = m.n;
-      if (lost && !peers && usedPhone) { pause(); $('pausetext').textContent = 'Phone disconnected. Reopen BR Remote to carry on, or press OK on the TV remote.'; }
-      if (mode === 'lobby') renderLobby(); push(true);
+      const change = cockpit.set(m.ids || []);
+      if (change === 'gone') pause('link'); else if (change === 'back') phoneIsBack();
+      if (mode === 'lobby') renderPair(); push(true);
     } else if (m.t === 'i') {
-      inputAt = performance.now(); usedPhone = true;
-      if (ride) { ride.steer = Math.max(-1, Math.min(1, +m.x || 0)); ride.brake = !!m.b; }
+      const x = Math.max(-1, Math.min(1, +m.x || 0));
+      if (mode === 'lobby') { $('bar3').style.transform = `rotate(${(x * 32).toFixed(1)}deg)`; return; }   // shows at once that phone and TV are in sync
+      if (!cockpit.hear(m.id)) return;
+      if (mode === 'paused') phoneIsBack();
+      if (ride && !keysHeld()) { ride.steer = x; ride.brake = !!m.b; }
+    } else if (m.t === 'l') {
+      if (m.w && (m.id === cockpit.driver || mode === 'lobby')) weakUntil = performance.now() + 4000;
+      if (mode === 'lobby') renderPair();
     } else if (m.t === 'a') {
-      if (m.a === 'start' && (mode === 'lobby' || mode === 'result')) start();
-      else if (m.a === 'restart' && mode !== 'lobby') start();
+      if (m.a === 'start' && (mode === 'lobby' || mode === 'result')) start(m.id);
+      else if (m.a === 'restart' && mode !== 'lobby') start(m.id);
       else if (m.a === 'track') choose(+m.n || 0);
-      else if (m.a === 'pause') pause(); else if (m.a === 'resume') unpause();
+      else if (m.a === 'pause') pause('phone'); else if (m.a === 'resume') { cockpit.take(m.id); unpause(); }
+      else if (m.a === 'take' && mode !== 'lobby') { cockpit.take(m.id); push(true); if (mode === 'paused' && pausedBy === 'link') unpause(); }
       else if (m.a === 'lobby' && mode !== 'lobby') toLobby();
       else if (m.a === 'mute') { sound.unlock(); sound.setMuted(!sound.muted); store.set('mute', sound.muted ? '1' : ''); push(true); }
     }
   }
+  const keysHeld = () => !!(keys.ArrowLeft || keys.ArrowRight || keys.ArrowDown);
   function push(force) {
     const now = performance.now(); if (!force && now - sentAt < 100) return; sentAt = now;
-    const r = ride, s = { t: 's', st: mode, tr: sel, mu: sound.muted ? 1 : 0 };
+    const r = ride, s = { t: 's', st: mode, tr: sel, mu: sound.muted ? 1 : 0, d: cockpit.driver || '', ld: loading ? 1 : 0, hid: document.hidden ? 1 : 0 };
+    if (mode === 'paused') s.pw = pausedBy; if (mode === 'ride' && resume > 0) s.rs = 1;
     if (r && mode !== 'lobby') Object.assign(s, { ph: r.status, sp: Math.round(r.v * 3.6), tm: +r.time.toFixed(1), c: r.coins, pr: +Math.min(1, r.s / track.L).toFixed(3), dn: r.down > 0 ? 1 : 0 });
     if (mode === 'result' && resultInfo) s.res = resultInfo;
     send(s);
@@ -99,20 +132,22 @@
 
   // ---------- TV remote / keyboard ----------
   addEventListener('keydown', (e) => {
-    sound.unlock(); const k = e.key, ok = k === 'Enter' || k === ' ';
+    sound.unlock(); const k = e.key === 'MediaPlayPause' ? 'Enter' : e.key, ok = k === 'Enter' || k === ' ';
     if (['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', ' ', 'Enter'].includes(k)) e.preventDefault();
-    if (e.repeat) return; keys[k] = true;
-    if (mode === 'lobby') { if (k === 'ArrowLeft') choose(sel - 1); else if (k === 'ArrowRight') choose(sel + 1); else if (ok) start(); else if (k === 'ArrowUp') { const old = ws; ws = null; if (old) old.close(); room = ''; peers = 0; connect(''); } }
+    if (e.repeat) return; keys[k] = true; if (keysHeld()) keyAt = performance.now();
+    if (replaced) { if (ok) { replaced = false; connect(room); renderPair(); } return; }
+    if (mode === 'lobby') { if (k === 'ArrowLeft') choose(sel - 1); else if (k === 'ArrowRight') choose(sel + 1); else if (ok) start(); else if (k === 'ArrowUp') send({ t: 'newcode' }); }
     else if (mode === 'result') { if (ok) start(); else if (k === 'ArrowLeft' || k === 'ArrowRight' || k === 'Escape') toLobby(); }
-    else if (mode === 'paused') { if (ok) unpause(); else if (k === 'Escape') toLobby(); }
-    else if (k === 'Escape' || ok) pause();
+    else if (mode === 'paused') { if (ok) { if (!cockpit.here()) cockpit.take(null); unpause(); } else if (k === 'Escape') toLobby(); }
+    else if (k === 'Escape' || ok) pause('tv');
     if (k === 'm') onMsg({ t: 'a', a: 'mute' });
   });
   addEventListener('keyup', (e) => { keys[e.key] = false; });
   addEventListener('pointerdown', () => sound.unlock());
   addEventListener('resize', () => stage.resize());
-  document.addEventListener('visibilitychange', () => { if (document.hidden) { pause(); if (sound.ctx) sound.ctx.suspend(); } else if (sound.ctx) sound.ctx.resume(); });
-  window.__brBack = () => { if (mode === 'ride') { pause(); return true; } if (mode === 'paused' || mode === 'result') { toLobby(); return true; } return false; };
+  document.addEventListener('visibilitychange', () => { if (document.hidden) { pause('tv'); if (sound.ctx) sound.ctx.suspend(); } else if (sound.ctx) sound.ctx.resume(); push(true); });
+  setInterval(push, 400);                                      // the phone keeps hearing from us even when nothing is being drawn
+  window.__brBack = () => { if (mode === 'ride') { pause('tv'); return true; } if (mode === 'paused' || mode === 'result') { toLobby(); return true; } return false; };
 
   // ---------- HUD ----------
   let mapFit = null, mapBase = null;
@@ -128,6 +163,7 @@
   function hud(dt) {
     const r = ride, T = track; $('steerbar').firstElementChild.style.transform = `translateX(${(r.steer * 50).toFixed(1)}%)`;
     $('rush').style.opacity = r.boost > 0 ? 1 : 0;
+    $('weak').className = performance.now() < weakUntil ? 'on' : '';
     if ((hudT += dt) < 0.08) return; hudT = 0;
     $('time').textContent = fmt(r.time); $('par').textContent = 'Star time ' + fmt(T.def.parS); $('coins').textContent = `${r.coins}/${T.coinTotal}`; $('speed').textContent = Math.round(r.v * 3.6);
     const p = Math.min(1, r.s / T.L); $('fill').style.transform = `scaleX(${p})`; $('dot').style.left = p * 100 + '%';
@@ -153,19 +189,21 @@
   }
 
   // ---------- main loop ----------
+  let wasResuming = false;
   function frame(now) {
     requestAnimationFrame(frame); if (!track) return;
     const dt = last ? Math.min(0.1, (now - last) / 1000) : 0.016; last = now;
     let r = demo;
     if (ride && mode !== 'lobby') {
       r = ride;
-      if (now - inputAt > 700) {                              // no phone input: TV remote steers, and a lost phone never leaves the bike turning
+      if (keysHeld() || !cockpit.driver) {                     // the TV remote steers when it is used, or when there is no phone
         const t = (keys.ArrowRight ? 1 : 0) - (keys.ArrowLeft ? 1 : 0); r.steer += (t * 0.8 - r.steer) * Math.min(1, 10 * dt); r.brake = !!keys.ArrowDown;
       }
-      if (q.has('bot') && r.status === 'ride') SIM.autopilot(r);
+      if (mode === 'ride' && r.status !== 'finish' && cockpit.quiet(dt) && now - keyAt > 3000) pause('link');   // never ride on alone
+      if (q.has('bot') && r.status === 'ride') { cockpit.take(null); SIM.autopilot(r); }
       if (mode !== 'paused') {
-        if (resume > 0) { const a = Math.ceil(resume / 0.6); resume -= dt; const b = Math.ceil(resume / 0.6); if (b > 0 && (a !== b || resume + dt >= 1.8)) { big(b); sound.event({ k: 'tick' }); } }
-        else r.update(dt);
+        if (resume > 0) { wasResuming = true; const a = Math.ceil(resume / 0.6); resume -= dt; const b = Math.ceil(resume / 0.6); if (b > 0 && (a !== b || resume + dt >= 1.8)) { big(b); sound.event({ k: 'tick' }); } }
+        else { if (wasResuming) { wasResuming = false; send({ t: 'e', k: 'on' }); } r.update(dt); }
       }
       handle(r.events.splice(0)); hud(dt); sound.ride(r, mode === 'ride' && resume <= 0);
     } else {
@@ -177,6 +215,6 @@
 
   if (store.get('mute')) sound.setMuted(true);
   sel = Math.max(0, TR.DEFS.findIndex((d) => d.id === q.get('track')));
-  sound.unlock(); sound.playSong(TR.DEFS[sel].id); show(); connect(''); load(sel, () => { if (q.has('auto')) start(); }); requestAnimationFrame(frame);
-  window.__br = { get ride() { return ride; }, get mode() { return mode; }, get track() { return track; }, get code() { return room; }, stage, sound };
+  sound.unlock(); sound.playSong(TR.DEFS[sel].id); show(); connect(savedCode()); load(sel, () => { if (q.has('auto')) start(); }); requestAnimationFrame(frame);
+  window.__br = { get ride() { return ride; }, get mode() { return mode; }, get track() { return track; }, get code() { return room; }, get pausedBy() { return pausedBy; }, get resuming() { return resume > 0; }, cockpit, stage, sound };
 })();

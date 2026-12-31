@@ -564,17 +564,16 @@
       this.t += dt; const T = ride.track, o = this.o, live = ride.status === 'ride', downP = ride.down > 0 ? 1 - ride.down / 1.5 : 0;
       // bike
       T.place(ride.s, ride.d, ride.h, o);
-      const k = T.curv(ride.s), want = ride.down > 0 ? 0 : clamp(ride.vl * 0.045 + k * ride.v * 0.55, -0.72, 0.72);
-      this.lean += (want - this.lean) * Math.min(1, 9 * dt);
+      this.lean = ride.lean;
       const b = this.bike; b.g.position.set(o.x, o.y + 0.02, o.z);
       b.g.rotation.set(0, 0, 0); b.g.rotation.order = 'YXZ';
       b.g.rotation.y = -o.h - clamp(ride.vl * 0.02, -0.25, 0.25);
       b.g.rotation.x = Math.atan(T.slope(ride.s)) + (ride.h > 0 ? clamp(ride.vh * 0.035, -0.2, 0.3) : ride.brake && live ? -0.04 : 0);
       b.g.rotation.z = -this.lean;
       if (ride.down > 0) { const f = Math.min(1, downP * 3), up = smooth(0.75, 1, downP); b.g.rotation.z = (f - up) * 1.45; b.g.rotation.y += (f - up) * 1.1; }
-      b.rider.rotation.z = -this.lean * 0.3; b.rider.position.x = this.lean * 0.14; b.front.rotation.y = -clamp(ride.steer * 0.12, -0.15, 0.15);
+      b.rider.rotation.z = -this.lean * 0.3; b.rider.position.x = this.lean * 0.14; b.front.rotation.y = -clamp(ride.steer, -1, 1) * 0.24;
       b.rear.rotation.x -= (ride.v * dt) / 0.4; b.fw.rotation.x = b.rear.rotation.x;
-      b.g.visible = !(ride.safe > 0 && Math.floor(this.t * 12) % 2);
+      b.g.visible = !(ride.safe > 0 && ride.safe < 3 && Math.floor(this.t * 12) % 2);
       this.flames.forEach((f) => { f.visible = ride.boost > 0; f.scale.set(1, 0.8 + Math.random() * 0.7, 1); });
       this.bubble.visible = ride.shield; if (ride.shield) { this.bubble.position.set(o.x, o.y + 1.1, o.z); this.wire.rotation.y = this.t; }
       const g = T.place(ride.s, ride.d, 0.06, this.p2); this.shadow.position.set(g.x, g.y, g.z); this.shadow.rotation.set(-Math.PI / 2, -g.h, 0, 'YXZ'); this.shadow.scale.setScalar(1 / (1 + ride.h * 0.25));

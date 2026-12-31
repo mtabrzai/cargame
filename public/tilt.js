@@ -7,7 +7,7 @@
 // steering wheel moves it sideways, whether the phone is upright, leaned back or nearly flat.
 (function (root) {
   const RAD = Math.PI / 180;
-  const CFG = { deadzone: 2, full: 30, expo: 1.25, maxNeutral: 12 };
+  const CFG = { deadzone: 2, full: 30, expo: 1.25, maxNeutral: 12, calm: 2.6, quick: 0.07 };
   const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
 
   // deviceorientation angles -> up vector in device axes (x right, y top, z out of the screen, portrait)
@@ -41,8 +41,8 @@
       const dt = clamp((tMs - this.t) / 1000, 0.001, 0.2);
       this.t = tMs;
       const k = (hz) => 1 - Math.exp(-2 * Math.PI * hz * dt);
-      this.vel += ((deg - this.val) / dt - this.vel) * k(1);
-      this.val += (deg - this.val) * k(1.4 + 0.05 * Math.abs(this.vel));
+      this.vel += ((deg - this.val) / dt - this.vel) * k(1.5);
+      this.val += (deg - this.val) * k(CFG.calm + CFG.quick * Math.abs(this.vel));
       return this.steer();
     }
     angle() { return this.val === null ? 0 : this.val - this.neutral; }

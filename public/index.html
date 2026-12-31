@@ -21,6 +21,7 @@
     <div id="bend"></div>
     <div id="buffs"><span id="b-shield">Shield</span><span id="b-magnet">Coin magnet</span><span id="b-boost">Boost</span></div>
     <div id="steerbar"><i></i></div>
+    <div id="weak">Weak Wi-Fi: steering may lag</div>
   </section>
   <div id="big"></div>
   <div id="pop"></div>
@@ -30,7 +31,8 @@
     <div id="cards"></div>
     <div id="pair">
       <div class="code"><span>Phone code</span><b id="code">····</b></div>
-      <p id="pairtext"></p>
+      <svg id="bar3" viewBox="0 0 120 40" aria-hidden="true"><path d="M8 26h24l14-10h28l14 10h24" fill="none" stroke="#f8f6f0" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/><path d="M6 26h22M92 26h22" stroke="#e8322a" stroke-width="13" stroke-linecap="round"/></svg>
+      <div><p id="pairtext"></p><p id="address"></p></div>
     </div>
     <p id="keys">TV remote: ◀ ▶ choose track · OK start · ▲ new code</p>
   </section>
@@ -42,13 +44,14 @@
     <p>Press RIDE AGAIN on your phone, or OK on the TV remote</p>
   </section>
 
-  <section id="paused" hidden><h2>Paused</h2><p id="pausetext"></p></section>
+  <section id="paused" hidden><h2 id="pausetitle">Paused</h2><p id="pausetext"></p></section>
 
   <script src="vendor/three.min.js"></script>
   <script src="tracks.js"></script>
   <script src="sim.js"></script>
   <script src="scene.js"></script>
   <script src="audio.js"></script>
+  <script src="link.js"></script>
   <script src="game.js"></script>
 </body>
 </html>

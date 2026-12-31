@@ -45,6 +45,21 @@ check('H3 turning your body or leaning the phone does not steer', ok);
   check('H7 30 degrees is full steering, 10 is gentle', TILT.shape(30) === 1 && TILT.shape(-30) === -1 && TILT.shape(10) < 0.3 && TILT.shape(10) > 0.1, TILT.shape(10).toFixed(2));
 }
 
+{ // the whole chain, from hand to screen: sensor 100x a second, 6 ms Wi-Fi, 60 pictures a second (the TV's own delay comes on top)
+  const T = TR.build(2); T.items = [];
+  const turn = (speed, to) => {
+    const S = new TILT.Steering(), r = new SIM.Ride(T), inbox = [], out = []; let x = 0, sent = -99; r.status = 'ride'; r.v = 30;
+    for (let ms = -1000; ms < 1200; ms++) {
+      if (((ms % 10) + 10) % 10 === 3) { x = S.push(ms < 0 ? 0 : Math.min(to, (ms * speed) / 1000), ms + 1000); if (ms - sent >= 15) { sent = ms; inbox.push([ms + 7, x]); } }
+      while (inbox.length && inbox[0][0] <= ms) r.steer = inbox.shift()[1];
+      if (ms % 17 === 0) { r.s = 20; r.step(1 / 60); if (ms >= 0) out.push([ms + 17, r.lean]); }
+    }
+    const end = out[out.length - 1][1], at = (f) => out.find((q) => q[1] >= end * f)[0]; return [at(0.1), at(0.8)];
+  };
+  const quick = turn(170, 22), normal = turn(70, 15);
+  check('S3 the bike on screen follows the hand', quick[0] < 150 && normal[0] < 150 && quick[1] < 300 && normal[1] < 300, `quick turn: starts ${quick[0]} ms, mostly there ${quick[1]} ms; normal turn: ${normal[0]} / ${normal[1]} ms`);
+}
+
 // ---- tracks ----
 check('G2 four tracks', TR.DEFS.length === 4 && ['mountain', 'neon', 'desert', 'coast'].every((id) => TR.DEFS.some((d) => d.id === id)));
 const ride = (T, drive, limit) => { const r = new SIM.Ride(T), ev = {}; let n = 0; while (r.status !== 'finish' && n++ < 60 * (limit || 300)) { if (drive) drive(r); r.step(1 / 60); r.events.splice(0).forEach((e) => { ev[e.k] = (ev[e.k] || 0) + 1; }); } return { r, ev }; };

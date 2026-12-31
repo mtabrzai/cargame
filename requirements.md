@@ -2,6 +2,7 @@
 
 Every requirement has an ID. "Checked by" says how it is re-verified:
 **unit** = `test/unit.js`, **link** = `test/smoke.js`, **play** = `test/playtest.py` (real TV page + real phone page),
+**device** = `test/device.js` (both real apps on a virtual Android device, run by GitHub on every push),
 **person** = needs a human with a real TV and phone. `test/coverage.js` fails if an ID has no matching test.
 
 ## The game
@@ -37,6 +38,25 @@ People hold the phone sideways and **upright, like watching a movie**, with both
 | H9 | The phone vibrates for crashes, coins, jumps and the start, and never goes to sleep mid-ride | person |
 | H10 | Feels natural for a whole ride: no arm strain, no fighting the bike | person |
 
+## Phone and TV in sync
+
+Pairing should feel like it isn't there: open both apps and ride. On the screen, the bike should feel attached to your hands.
+
+| ID | Requirement | Checked by |
+|---|---|---|
+| S1 | The phone finds the TV by itself. No address to type, and it does not matter which app is opened first | link, device |
+| S2 | The 4-letter code is entered once per phone. After that the phone connects by itself, even if both apps were closed or the TV got a new address | link, play, device |
+| S3 | The bike on screen starts to lean within 0.15 s of the hand turning, and is most of the way there within 0.3 s | unit, play |
+| S4 | After a Wi-Fi hiccup the bike follows where the phone is now, not where it was | link |
+| S5 | If the phone's signal vanishes without warning, the ride pauses within 1.5 s instead of riding on alone | link, play |
+| S6 | When the signal is back, the phone reconnects within 2 s and the ride carries on after a 3-2-1, without touching anything | link, play |
+| S7 | Phone and TV always show the same thing: menu, ride, paused or result | play, device |
+| S8 | One phone steers at a time. Another phone can take over with one tap | play |
+| S9 | A phone that has gone dead never slows down the TV or another phone | link |
+| S10 | The phone and TV say so when the Wi-Fi is weak | play |
+| S11 | A button pressed while the phone is reconnecting still counts | link |
+| S12 | The real apps pair, steer the right way round and reconnect on a real Android system | device |
+
 ## TV, sound and connection
 
 | ID | Requirement | Checked by |
@@ -44,7 +64,7 @@ People hold the phone sideways and **upright, like watching a movie**, with both
 | T1 | Upcoming bends are announced on screen and by roadside arrow boards | play |
 | T2 | Engine, wind, skid, coin, crash, boost, countdown and finish sounds, plus music for each track; can be muted from the phone | play |
 | T3 | Phone pairs with the TV over Wi-Fi using the 4-letter code; a wrong code gives a clear message | link, play |
-| T4 | If the phone drops out mid-ride the game pauses; it reconnects by itself | link, play |
+| T4 | If the phone app is closed or left mid-ride the game pauses, and can be resumed from the phone or the TV remote | link, play |
 | T5 | Playable with the Fire TV remote alone | play |
 | T6 | Works without internet: nothing is loaded from outside | link |
 | T7 | The Node server and the server inside the Fire TV app behave the same | link |

@@ -13,7 +13,7 @@
       this.track = track;
       this.items = track.items.map((i) => Object.assign({ gone: false, live: false, x: i.d, at: i.s }, i));
       this.s = 14; this.d = 0; this.v = 0; this.vl = 0; this.h = 0; this.vh = 0;
-      this.steer = 0; this.brake = false;
+      this.steer = 0; this.brake = false; this.lean = 0; this.gentle = false;
       this.status = 'count'; this.count = P.countS; this.time = 0; this.clock = 0;
       this.coins = 0; this.crashes = 0; this.stars = 0;
       this.shield = false; this.magnet = 0; this.boost = 0; this.slip = 0; this.safe = 0; this.down = 0; this.off = false;
@@ -29,6 +29,7 @@
     step(dt) {
       this.clock += dt;
       this.moveItems(dt);
+      this.tip(dt);
       if (this.status === 'count') {
         const a = Math.ceil(this.count); this.count -= dt; const b = Math.ceil(this.count);
         if (this.count <= 0) { this.status = 'ride'; this.emit('go'); } else if (a !== b || this.clock <= dt) this.emit('tick', { n: b });
@@ -60,7 +61,7 @@
       }
 
       // tilt moves you sideways; bends push you to the outside, more so the faster you go
-      const k = this.track.curv(this.s), grip = this.slip > 0 ? 1.2 : air ? 2.5 : 7;
+      const k = this.track.curv(this.s), grip = this.slip > 0 ? 1.2 : air ? 2.5 : 8.5;
       const push = air ? 0 : k * this.v * this.v * P.curvePush;
       const want = clamp(this.steer, -1, 1) * P.side * clamp(this.v / 18, 0.35, 1) - push;
       this.vl += (want - this.vl) * Math.min(1, grip * dt);
@@ -77,6 +78,14 @@
       }
       this.collide();
       if (this.s >= this.track.L) this.finish();
+    }
+
+    // How far the bike leans on screen. It copies the phone straight away (even while waiting for GO), so it
+    // feels attached to your hands; the sideways movement follows with the weight of the bike behind it.
+    tip(dt) {
+      const k = this.track.curv(this.s), up = this.down > 0 || this.status === 'finish';
+      const want = up ? 0 : clamp(clamp(this.steer, -1, 1) * 0.5 + k * this.v * 0.3, -0.75, 0.75);
+      this.lean += (want - this.lean) * (1 - Math.exp(-dt * (this.gentle ? 6 : 18)));
     }
 
     moveItems(dt) {
@@ -140,6 +149,7 @@
 
   // Simple rider: plays the demo behind the menu and proves in tests that every track can be finished.
   function autopilot(r) {
+    r.gentle = true;                                           // it twitches between lanes; do not show that
     let best = 0, bestCost = Infinity;
     for (let d = -5; d <= 5; d += 0.5) {
       let cost = Math.abs(d - r.d) * 0.25 + Math.abs(d) * 0.05;

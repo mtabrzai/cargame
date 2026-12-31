@@ -18,32 +18,28 @@ android {
     defaultConfig {
         minSdk 24
         targetSdk 34
-        versionCode 2
-        versionName "2.0"
+        versionCode 3
+        versionName "2.1"
     }
 
     // One project builds BOTH APKs:
     //   tv     -> Fire TV display app (com.bikeride.tv): self-contained, runs the
     //             game server in-process (MiniServer) and serves the bundled web app
-    //   remote -> phone remote app  (com.bikeride.remote): discovers the TV over
-    //             UDP and loads its /remote page
+    //   remote -> phone remote app  (com.bikeride.remote): finds the TV by itself
+    //             and loads its /remote page
     flavorDimensions 'ui'
     productFlavors {
         tv {
             dimension 'ui'
             applicationId 'com.bikeride.tv'
             resValue 'string', 'app_name', 'Bike Ride'
-            resValue 'string', 'default_url', ''
             resValue 'bool', 'tv_mode', 'true'
-            resValue 'string', 'connect_hint', 'The game runs on this TV itself (no separate server needed). It shows a 4-letter room code — enter it in the BR Remote app on your phone to pair over Wi-Fi.'
         }
         remote {
             dimension 'ui'
             applicationId 'com.bikeride.remote'
             resValue 'string', 'app_name', 'BR Remote'
-            resValue 'string', 'default_url', ''
             resValue 'bool', 'tv_mode', 'false'
-            resValue 'string', 'connect_hint', 'Phone remote for the Fire TV bike game. Tap FIND TV to auto-discover the TV on this Wi-Fi, or enter its address (IP:8080), then CONNECT and enter the 4-letter room code shown on the TV. Hold the phone sideways and upright, like watching a movie, and turn it like a handlebar.'
         }
     }
 

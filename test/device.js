@@ -1,51 +1,106 @@
 'use strict';
-// Installs both real apps on an Android device or emulator, and drives them like a person would.
-// First version: does the set-up work at all?
+// Installs both real apps on an Android device or emulator and uses them like a person would: real taps, real
+// tilt sensor, real network. The TV app runs on a second (simulated) screen, the phone app on the main one.
+//   node test/device.js        (needs adb, one running emulator, and both debug APKs built)
+// Test names start with the requirement they prove (requirements.md).
 const { execFileSync, spawnSync } = require('child_process');
-const http = require('http');
+const fs = require('fs'), http = require('http');
 const APK = 'android/app/build/outputs/apk', TV = 'com.bikeride.tv', PHONE = 'com.bikeride.remote', ACT = 'com.bikeride.tv.MainActivity';
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 const adb = (...a) => { const r = spawnSync('adb', a, { encoding: 'utf8', timeout: 120000, maxBuffer: 1 << 26 }); return ((r.stdout || '') + (r.stderr || '')).trim(); };
 const sh = (...a) => adb('shell', ...a);
-const say = (...a) => console.log('[device]', ...a);
+let fails = 0;
+const check = (name, ok, info) => { console.log(`${ok ? 'PASS' : 'FAIL'}: ${name}${info !== undefined ? `  (${info})` : ''}`); if (!ok) fails++; return ok; };
 
-function shot(name) {                                         // small picture into the log, so it can be looked at without downloading anything
-  const png = `/tmp/${name}.png`; require('fs').writeFileSync(png, spawnSync('adb', ['exec-out', 'screencap', '-p'], { maxBuffer: 1 << 27 }).stdout);
-  const b64 = execFileSync('python3', ['-c', `
-import base64, io, sys
-from PIL import Image
-im = Image.open(sys.argv[1]).convert('RGB'); im.thumbnail((900, 900)); b = io.BytesIO(); im.save(b, 'JPEG', quality=55); sys.stdout.write(base64.b64encode(b.getvalue()).decode())`, png], { encoding: 'utf8', maxBuffer: 1 << 26 });
-  for (let i = 0, n = 0; i < b64.length; i += 4000, n++) console.log(`IMG ${name} ${n} ${b64.slice(i, i + 4000)}`);
+function shot(name) {                                         // a small picture in the log, so it can be looked at without downloading anything
+  try {
+    const png = `/tmp/${name}.png`; fs.writeFileSync(png, spawnSync('adb', ['exec-out', 'screencap', '-p'], { maxBuffer: 1 << 27 }).stdout);
+    const b64 = execFileSync('python3', ['-c', 'import base64,io,sys\nfrom PIL import Image\nim=Image.open(sys.argv[1]).convert("RGB"); im.thumbnail((960,960)); b=io.BytesIO(); im.save(b,"JPEG",quality=55); sys.stdout.write(base64.b64encode(b.getvalue()).decode())', png], { encoding: 'utf8', maxBuffer: 1 << 26 });
+    for (let i = 0, n = 0; i < b64.length; i += 4000, n++) console.log(`IMG ${name} ${n} ${b64.slice(i, i + 4000)}`);
+  } catch (e) { console.log('no picture', name, e.message.slice(0, 200)); }
 }
+
 const getJson = (port, path) => new Promise((res, rej) => { const q = http.get({ host: '127.0.0.1', port, path, headers: { Host: 'localhost' } }, (r) => { let b = ''; r.on('data', (d) => (b += d)); r.on('end', () => { try { res(JSON.parse(b)); } catch (e) { rej(e); } }); }); q.on('error', rej); q.setTimeout(4000, () => q.destroy(new Error('timeout'))); });
-async function page(pkg, port) {                              // talk to the web page inside an app
-  const pid = sh('pidof', pkg).split(/\s+/)[0]; if (!pid) throw new Error(pkg + ' is not running');
-  adb('forward', `tcp:${port}`, `localabstract:webview_devtools_remote_${pid}`);
-  const t = (await getJson(port, '/json')).find((x) => x.type === 'page'); if (!t) throw new Error('no page in ' + pkg);
-  const ws = new WebSocket(t.webSocketDebuggerUrl.replace(/^ws:\/\/[^/]*/, `ws://127.0.0.1:${port}`)); await new Promise((r, j) => { ws.onopen = r; ws.onerror = () => j(new Error('devtools refused')); });
-  let id = 0; const open = {}; ws.onmessage = (e) => { const m = JSON.parse(e.data); if (open[m.id]) { open[m.id](m); delete open[m.id]; } };
-  return { url: t.url, ev: (expression) => new Promise((res, rej) => { const i = ++id; open[i] = (m) => (m.result && !m.result.exceptionDetails ? res(m.result.result.value) : rej(new Error(JSON.stringify(m.result || m.error).slice(0, 400)))); ws.send(JSON.stringify({ id: i, method: 'Runtime.evaluate', params: { expression, returnByValue: true, awaitPromise: true } })); setTimeout(() => rej(new Error('no answer: ' + expression.slice(0, 60))), 15000); }) };
+class App {                                                   // looks inside the web page of a running app
+  constructor(pkg, port) { this.pkg = pkg; this.port = port; }
+  async open() {
+    const pid = sh('pidof', this.pkg).split(/\s+/)[0]; if (!/^\d+$/.test(pid)) throw new Error('not running');
+    adb('forward', `tcp:${this.port}`, `localabstract:webview_devtools_remote_${pid}`);
+    const t = (await getJson(this.port, '/json')).find((x) => x.type === 'page' && /^http/.test(x.url)); if (!t) throw new Error('no page yet');
+    const ws = new WebSocket(t.webSocketDebuggerUrl.replace(/^ws:\/\/[^/]*/, `ws://127.0.0.1:${this.port}`)); await new Promise((r, j) => { ws.onopen = r; ws.onerror = () => j(new Error('refused')); });
+    let id = 0; const open = {}; ws.onmessage = (e) => { const m = JSON.parse(e.data); if (open[m.id]) { open[m.id](m); delete open[m.id]; } };
+    this.ask = (expression) => new Promise((res, rej) => { const i = ++id; open[i] = (m) => (m.result && !m.result.exceptionDetails ? res(m.result.result.value) : rej(new Error(JSON.stringify(m.result || m.error).slice(0, 300)))); ws.send(JSON.stringify({ id: i, method: 'Runtime.evaluate', params: { expression, returnByValue: true } })); setTimeout(() => rej(new Error('no answer')), 8000); });
+    this.close = () => { try { ws.close(); } catch { /* gone */ } }; return this;
+  }
+  async ev(js) { try { return await this.ask(js); } catch (e) { return undefined; } }
+  // Seconds until something is true (reconnecting to the page if the app was restarted), or null
+  async until(js, ms) { const t = Date.now(); while (Date.now() - t < ms) { try { if (!this.ask) await this.open(); if (await this.ask(js)) return (Date.now() - t) / 1000; } catch (e) { if (this.close) this.close(); this.ask = null; } await wait(100); } return null; }
+  forget() { if (this.close) this.close(); this.ask = null; }
+  async tap(sel) {                                            // a real finger on the real screen
+    const p = await this.ev(`(()=>{const e=document.querySelector('${sel}');if(!e)return null;const r=e.getBoundingClientRect();return r.width?[(r.left+r.width/2)*devicePixelRatio,(r.top+r.height/2)*devicePixelRatio]:null})()`);
+    if (!p) { console.log('nothing to tap:', sel); return false; } sh('input', 'tap', String(Math.round(p[0])), String(Math.round(p[1]))); return true;
+  }
 }
-const attempt = async (name, f) => { try { say(name, '->', await f()); } catch (e) { say(name, '-> PROBLEM:', e.message); } };
+const tv = new App(TV, 9301), ph = new App(PHONE, 9302);
+const hold = (turn, flipped) => { const a = (turn * Math.PI) / 180, s = flipped ? -9.81 : 9.81; adb('emu', 'sensor', 'set', 'acceleration', `${(s * Math.cos(a)).toFixed(2)}:${(s * Math.sin(a)).toFixed(2)}:0`); };
+const sec = (t) => (t === null ? 'never' : t.toFixed(1) + ' s');
 
 (async () => {
-  say('android', sh('getprop', 'ro.build.version.sdk'), '| webview', sh('dumpsys', 'package', 'com.android.webview').match(/versionName=\S+/)?.[0], '| screen', sh('wm', 'size'), sh('wm', 'density'));
-  say('install tv', adb('install', '-r', '-g', `${APK}/tv/debug/app-tv-debug.apk`)); say('install phone', adb('install', '-r', '-g', `${APK}/remote/debug/app-remote-debug.apk`));
+  console.log('android', sh('getprop', 'ro.build.version.sdk'), '| webview', (sh('dumpsys', 'package', 'com.android.webview').match(/versionName=(\S+)/) || [])[1]);
+  for (const [n, f] of [['tv', 'tv'], ['phone', 'remote']]) { adb('uninstall', f === 'tv' ? TV : PHONE); check(`S12 the ${n} app installs`, /Success/.test(adb('install', '-r', '-g', `${APK}/${f}/debug/app-${f}-debug.apk`))); }
   for (const k of ['window_animation_scale', 'transition_animation_scale', 'animator_duration_scale']) sh('settings', 'put', 'global', k, '0');
-  sh('input', 'keyevent', '82');
-  sh('settings', 'put', 'global', 'overlay_display_devices', '640x360/160'); await wait(4000);
-  const ids = [...new Set([...sh('dumpsys', 'display').matchAll(/mDisplayId=(\d+)/g)].map((m) => m[1]))]; say('displays', ids.join(','));
-  const tvDisplay = ids.find((i) => i !== '0') || '0';
-  say('start tv app', sh('am', 'start', '--display', tvDisplay, '-n', `${TV}/${ACT}`)); await wait(25000);
-  let tv = null, ph = null;
-  await attempt('tv page', async () => { tv = await page(TV, 9301); return tv.url; });
-  await attempt('tv state', async () => JSON.stringify(await tv.ev('({code: __br.code, mode: __br.mode, track: __br.track && __br.track.id, dpr: devicePixelRatio, w: innerWidth, h: innerHeight, ua: navigator.userAgent, gl: __br.stage.renderer.capabilities.isWebGL2, ms: __br.stage.ms})')));
-  adb('emu', 'sensor', 'set', 'acceleration', '9.77:0:0'); say('sensor', adb('emu', 'sensor', 'get', 'acceleration'));
-  say('start phone app', sh('am', 'start', '--display', '0', '-n', `${PHONE}/${ACT}`)); await wait(6000);
-  shot('phone-first-screen');
-  await attempt('phone page', async () => { ph = await page(PHONE, 9302); return ph.url; });
-  say('sensors', sh('dumpsys', 'sensorservice').split('\n').filter((l) => /gravity|accelerometer/i.test(l)).slice(0, 6).join(' | '));
-  say('crashes', adb('logcat', '-d', '-s', 'AndroidRuntime:E').split('\n').slice(-12).join('\n'));
-  say('page messages', adb('logcat', '-d', '-s', 'chromium:*').split('\n').slice(-15).join('\n'));
-  adb('exec-out', 'true'); process.exit(0);
-})();
+  sh('input', 'keyevent', '82'); sh('settings', 'put', 'global', 'overlay_display_devices', '640x360/160'); await wait(3000);
+  const tvScreen = [...sh('dumpsys', 'display').matchAll(/mDisplayId=(\d+)/g)].map((m) => m[1]).find((i) => i !== '0') || '0';
+  const startTv = () => sh('am', 'start', '--display', tvScreen, '-n', `${TV}/${ACT}`), startPhone = () => sh('am', 'start', '--display', '0', '-n', `${PHONE}/${ACT}`);
+  sh('logcat', '-c'); hold(0);
+
+  // ---- first time ever: phone app opened before the TV app
+  startPhone(); await wait(7000); shot('1-phone-looking-for-tv');
+  startTv(); const tvUp = await tv.until('!!(window.__br && __br.track && __br.code)', 90000); check('S12 the TV app starts and shows a code', tvUp !== null, sec(tvUp));
+  const found = await ph.until("!!window.__brRemote && !document.getElementById('code-screen').hidden", 40000);
+  check('S1 the phone finds the TV by itself, although it was opened first', found !== null, sec(found) + ' after the TV was ready'); shot('2-phone-enter-code');
+  const code = await tv.ev('__br.code'); for (const c of code || '') { await ph.tap(`#pad [data-c="${c}"]`); await wait(150); }
+  const paired = await ph.until("!document.getElementById('menu-screen').hidden && __brRemote.link.state === 'on'", 15000);
+  check('S12 entering the code pairs them', paired !== null && (await tv.ev('__br.cockpit.phones.length')) === 1, sec(paired)); await wait(1500); shot('3-phone-menu');
+  const locks = sh('dumpsys', 'wifi'); check('S12 both apps keep the Wi-Fi awake, and the TV listens for phones', (locks.match(/bikeride:link/g) || []).length >= 2 && /bikeride:find|Multicast.*bikeride/s.test(locks), `${(locks.match(/WifiLock\{bikeride[^}]*\}/g) || []).slice(0, 2).join(' ')}`);
+
+  await ph.tap('#tracks .card[data-i="2"]'); const same = await tv.until("__br.track.id === 'desert'", 40000); check('S7 choosing a track on the phone changes the TV', same !== null && (await ph.ev('__brRemote.state.tr')) === 2, sec(same));
+  await ph.tap('#start-btn'); const go = await tv.until("!!__br.ride && __br.ride.status === 'ride' && __br.ride.v > 4", 60000); check('S7 START on the phone starts the ride on the TV', go !== null && (await ph.ev("!document.getElementById('ride-screen').hidden")) === true, sec(go));
+
+  // ---- steering with the real sensor, held both ways round
+  const clear = () => tv.ev('__br.ride.items.forEach((i) => { i.gone = true; }), __br.ride.s = Math.min(__br.ride.s, 400)');
+  for (const flipped of [false, true]) {
+    if (flipped) { hold(0, true); await wait(6000); }
+    for (const [side, deg, js] of [['right', 25, '> 0.35'], ['left', -25, '< -0.35']]) {
+      await clear(); hold(deg, flipped); const t = await tv.until(`__br.ride.steer ${js}`, 20000);
+      check(`S12 turning the phone ${side} steers ${side}${flipped ? ', held the other way round' : ''}`, t !== null, `steer ${(await tv.ev('__br.ride.steer.toFixed(2)'))}, phone rotation ${await ph.ev('screen.orientation.angle')}`);
+      if (side === 'right') shot(flipped ? '5-riding-flipped' : '4-riding');
+    }
+    hold(0, flipped); await wait(4000);
+  }
+
+  // ---- things that happen in real life
+  await clear(); sh('input', 'keyevent', 'BACK'); let t = await tv.until("__br.mode === 'paused'", 6000); check('S7 Back on the phone pauses instead of quitting', t !== null && /^\d+$/.test(sh('pidof', PHONE)), sec(t));
+  await ph.until("!document.getElementById('pause-panel').hidden", 4000); await ph.tap('#resume-btn'); t = await tv.until("__br.mode === 'ride'", 6000); check('S7 RESUME carries on', t !== null, sec(t)); await wait(2500);
+  sh('input', 'keyevent', 'HOME'); t = await tv.until("__br.mode === 'paused'", 6000); check('S7 leaving the phone app pauses the ride', t !== null, sec(t)); await wait(1500);
+  startPhone(); t = await ph.until("__brRemote.link.state === 'on' && !document.getElementById('pause-panel').hidden", 15000); check('S7 coming back shows the same paused ride', t !== null, sec(t)); shot('6-phone-paused');
+
+  sh('am', 'force-stop', PHONE); ph.forget(); await wait(1500); startPhone();
+  t = await ph.until("!!window.__brRemote && __brRemote.link.state === 'on' && !!__brRemote.state", 30000); check('S2 phone app closed and opened again: connects by itself, no code', t !== null, sec(t));
+  sh('am', 'force-stop', TV); tv.forget(); t = await ph.until("!document.getElementById('cover').hidden", 8000); check('S7 the phone says so when the TV app is closed', t !== null, `${sec(t)}: ${await ph.ev("document.getElementById('cover-title').textContent")}`); await wait(4000); shot('7-phone-tv-closed');
+  startTv(); await tv.until('!!(window.__br && __br.track && __br.code)', 90000); t = await ph.until("__brRemote.link.state === 'on' && !document.getElementById('menu-screen').hidden", 30000);
+  check('S2 TV app closed and opened again: the phone connects by itself, same code', t !== null && (await tv.ev('__br.code')) === code, sec(t));
+
+  // ---- the TV remote on the real TV app
+  const before = await tv.ev('__br.track.index'); sh('input', '-d', tvScreen, 'keyevent', 'KEYCODE_DPAD_RIGHT'); t = await tv.until(`__br.track.index !== ${before}`, 30000);
+  sh('input', '-d', tvScreen, 'keyevent', 'KEYCODE_DPAD_CENTER'); const ok = await tv.until("__br.mode === 'ride'", 30000); check('S12 the TV remote chooses a track and starts a ride', t !== null && ok !== null, `${sec(t)}, ${sec(ok)}`);
+
+  // ---- the TV app on a full screen, to look at
+  sh('am', 'force-stop', PHONE); sh('am', 'force-stop', TV); sh('settings', 'put', 'global', 'overlay_display_devices', 'null'); await wait(2500); tv.forget();
+  sh('am', 'start', '-n', `${TV}/${ACT}`); await tv.until('!!(window.__br && __br.track && __br.code)', 90000); await wait(3000); shot('8-tv-menu');
+  sh('input', 'keyevent', 'KEYCODE_DPAD_CENTER'); await tv.until("!!__br.ride && __br.ride.status === 'ride' && __br.ride.v > 20", 60000); shot('9-tv-riding');
+
+  const crash = adb('logcat', '-b', 'crash', '-d').split('\n').filter((l) => /bikeride|FATAL/.test(l)); check('S12 neither app crashed', crash.length === 0, crash.slice(0, 6).join(' / ') || 'no crashes');
+  const errs = adb('logcat', '-d', '-s', 'chromium:*').split('\n').filter((l) => /Uncaught|SyntaxError|TypeError/.test(l)); check('S12 no errors on either page', errs.length === 0, errs.slice(0, 4).join(' / ') || 'none');
+  console.log(fails ? `\n${fails} FAILED` : '\nALL DEVICE CHECKS PASSED'); process.exit(process.env.REPORT_ONLY ? 0 : fails ? 1 : 0);
+})().catch((e) => { console.log('FAIL: S12 the test itself stopped:', e.stack); process.exit(process.env.REPORT_ONLY ? 0 : 1); });

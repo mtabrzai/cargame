@@ -18,13 +18,15 @@ import java.net.Socket;
 import java.net.SocketException;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
+import java.security.SecureRandom;
 import java.util.ArrayList;
 import java.util.Enumeration;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
-import java.util.Set;
+import java.util.concurrent.ArrayBlockingQueue;
+import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.Executors;
@@ -35,7 +37,8 @@ import java.util.concurrent.TimeUnit;
  * Self-contained game server inside the Fire TV app (port of server.js + lib/wsmini.js).
  *
  * - HTTP: serves the bundled web app (assets/web) so the TV WebView loads http://127.0.0.1:&lt;port&gt;/
- * - WebSocket: same protocol as server.js (phone: hello|i|a, TV: hello|s|e, server: welcome|peers|tv|err), /ws or any path
+ * - WebSocket: same protocol as server.js (phone: hello|i|a|l|p, TV: hello|s|e|newcode,
+ *   server: welcome|peers|tv|err|q|replaced), /ws or any path
  * - pairs the TV page with phones by a 4-letter room code and passes messages between them;
  *   the game itself runs in the TV page (public/sim.js), so there is only one copy of the rules
  * - UDP discovery responder (like FireCric): answers BIKERIDE_DISCOVER 1 with BIKERIDE 1 &lt;ip&gt; &lt;port&gt; &lt;name&gt;
@@ -59,6 +62,9 @@ public class MiniServer {
     private static final long ROOM_TTL_MS = 5 * 60 * 1000;
     private static final String ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789";
     private static final int MAX_MSG = 2048;
+    private static final int PHONE_QUIET_MS = 6000; // phones say hello twice a second; after this long one is gone
+    private static final int REQUEST_MS = 15000;    // a connection that never finishes its request
+    private static final byte[] LAST = new byte[0]; // queue marker: close after sending everything before it
 
     private static final Map<String, String> MIME = new LinkedHashMap<>();
     static {
@@ -74,6 +80,8 @@ public class MiniServer {
     }
 
     private final AssetSource assets;
+    private final String name;
+    private final SecureRandom random = new SecureRandom(); // the code is the only thing that keeps strangers out
     private final Map<String, Room> rooms = new ConcurrentHashMap<>();
     private final List<WSConn> conns = new CopyOnWriteArrayList<>();
     private ServerSocket serverSocket;
@@ -82,8 +90,11 @@ public class MiniServer {
     private volatile boolean running;
     private int httpPort = -1;
 
-    public MiniServer(AssetSource assets) {
+    /** @param name what the phone calls this TV, e.g. "Living room" */
+    public MiniServer(AssetSource assets, String name) {
         this.assets = assets;
+        String n = name == null ? "" : name.replaceAll("\\p{Cntrl}", " ").trim();
+        this.name = n.isEmpty() ? "Bike Ride TV" : n.length() > 40 ? n.substring(0, 40) : n;
     }
 
     public int getPort() {
@@ -133,6 +144,7 @@ public class MiniServer {
             try {
                 Socket s = serverSocket.accept();
                 s.setTcpNoDelay(true);
+                s.setSoTimeout(REQUEST_MS);
                 Thread t = new Thread(() -> handleConnection(s), "br-conn");
                 t.setDaemon(true);
                 t.start();
@@ -168,8 +180,12 @@ public class MiniServer {
                 handshake(s, in, headers.get("sec-websocket-key"));
                 WSConn conn = new WSConn(s, in);
                 conns.add(conn);
+                Thread writer = new Thread(conn::writeLoop, "br-send");
+                writer.setDaemon(true);
+                writer.start();
                 conn.readLoop();
                 conns.remove(conn);
+                writer.interrupt();
             } else {
                 serveHttp(s, path);
             }
@@ -206,8 +222,9 @@ public class MiniServer {
         } catch (IllegalArgumentException e) {
             p = rawPath;
         }
-        if (p.equals("/healthz")) {
-            writeHttp(out, 200, "text/plain", "ok".getBytes(StandardCharsets.UTF_8));
+        if (p.equals("/healthz") || p.equals("/tv")) { // "/tv": how a phone knows this really is the game
+            String ok = p.equals("/tv") ? DISCOVER_REPLY_PREFIX.trim() : "ok";
+            writeHttp(out, 200, "text/plain", ok.getBytes(StandardCharsets.UTF_8));
             s.close();
             return;
         }
@@ -264,8 +281,10 @@ public class MiniServer {
     private class WSConn {
         final Socket socket;
         final BufferedInputStream in;
+        final BlockingQueue<byte[]> outbox = new ArrayBlockingQueue<>(256);
         volatile boolean closed;
         volatile Room room;
+        volatile String id = ""; // set for phones, empty for the TV
 
         WSConn(Socket socket, BufferedInputStream in) {
             this.socket = socket;
@@ -305,7 +324,7 @@ public class MiniServer {
                         break;
                     }
                     if (op == 9) {
-                        sendFrame(0xA, payload);
+                        put(frame(0xA, payload));
                         continue;
                     }
                     if (op == 0xA) continue;
@@ -338,41 +357,57 @@ public class MiniServer {
             return b;
         }
 
-        synchronized void send(String s) {
-            if (closed) return;
+        /** Never waits: a phone that has gone dead must not hold up the TV or another phone. */
+        void send(String s) {
+            put(frame(0x1, s.getBytes(StandardCharsets.UTF_8)));
+        }
+
+        private void put(byte[] f) {
+            if (!closed && !outbox.offer(f)) close(); // hundreds of messages behind: it is gone
+        }
+
+        void writeLoop() {
             try {
-                sendFrame(0x1, s.getBytes(StandardCharsets.UTF_8));
-            } catch (IOException e) {
+                OutputStream out = socket.getOutputStream();
+                while (!closed) {
+                    byte[] f = outbox.take();
+                    if (f == LAST) break;
+                    out.write(f); // header and content in one packet
+                }
+            } catch (IOException | InterruptedException ignored) {
+            } finally {
                 close();
             }
         }
 
-        private synchronized void sendFrame(int op, byte[] payload) throws IOException {
-            OutputStream out = socket.getOutputStream();
+        private byte[] frame(int op, byte[] payload) {
             int len = payload.length;
-            if (len < 126) {
-                out.write(0x80 | op);
-                out.write(len);
-            } else if (len < 65536) {
-                out.write(0x80 | op);
-                out.write(126);
-                out.write((len >> 8) & 0xff);
-                out.write(len & 0xff);
+            int head = len < 126 ? 2 : len < 65536 ? 4 : 10;
+            byte[] f = new byte[head + len];
+            f[0] = (byte) (0x80 | op);
+            if (head == 2) {
+                f[1] = (byte) len;
+            } else if (head == 4) {
+                f[1] = 126;
+                f[2] = (byte) (len >> 8);
+                f[3] = (byte) len;
             } else {
-                out.write(0x80 | op);
-                out.write(127);
-                for (int i = 7; i >= 0; i--) out.write((int) ((len >> (8 * i)) & 0xff));
+                f[1] = 127;
+                for (int i = 0; i < 8; i++) f[2 + i] = (byte) ((long) len >> (8 * (7 - i)));
             }
-            out.write(payload);
-            out.flush();
+            System.arraycopy(payload, 0, f, head, len);
+            return f;
+        }
+
+        /** Polite: everything sent before still arrives. */
+        void finish() {
+            put(frame(0x8, new byte[0]));
+            put(LAST);
         }
 
         void close() {
             if (closed) return;
             closed = true;
-            try {
-                sendFrame(0x8, new byte[0]);
-            } catch (IOException ignored) { }
             try { socket.close(); } catch (IOException ignored) { }
         }
     }
@@ -383,43 +418,80 @@ public class MiniServer {
         if (raw.length() > MAX_MSG) return;
         Map<String, Object> m = parseJsonObject(raw);
         if (m == null) return;
-        Object t = m.get("t");
-        if ("hello".equals(t)) {
-            if (c.room == null) hello(c, str(m.get("role")), str(m.get("room")).toUpperCase(Locale.US));
+        String t = str(m.get("t"));
+        if (t.equals("hello")) {
+            if (c.room == null) hello(c, str(m.get("role")), str(m.get("room")).toUpperCase(Locale.US), str(m.get("id")));
             return;
         }
         Room room = c.room;
         if (room == null) return;
-        if (room.display == c) {
-            if ("s".equals(t) || "e".equals(t)) toPhones(room, raw);
-        } else if (room.remotes.contains(c)) {
-            if ("i".equals(t) || "a".equals(t)) toTv(room, raw);
+        if (!c.id.isEmpty()) {
+            if (t.equals("p")) {
+                if (m.get("n") instanceof Double) c.send("{\"t\":\"q\",\"n\":" + number((Double) m.get("n")) + "}");
+            } else if (t.equals("i") || t.equals("a") || t.equals("l")) {
+                // Adds the sender, so the TV knows which phone is speaking. Last, so a phone cannot pretend to be another one.
+                String r = raw.trim();
+                toTv(room, r.substring(0, r.length() - 1) + ",\"id\":\"" + c.id + "\"}");
+            }
+        } else if (room.display == c) {
+            if (t.equals("s") || t.equals("e")) toPhones(room, raw);
+            else if (t.equals("newcode")) newCode(c, room);
         }
     }
 
-    private void hello(WSConn c, String role, String code) {
-        if ("display".equals(role)) {
-            Room room = code.isEmpty() ? null : rooms.get(code);
-            if (room == null) room = createRoom(code.matches("[A-Z2-9]{4}") ? code : null);
-            WSConn old = room.display;
-            room.display = c;
-            c.room = room;
-            if (old != null && old != c) old.close();
-            String ip = localIpv4();
-            c.send("{\"t\":\"welcome\",\"role\":\"display\",\"room\":\"" + room.code + "\",\"ip\":\"" + (ip == null ? "" : ip) + "\"}");
-            sayPeers(room);
+    private void hello(WSConn c, String role, String code, String id) {
+        if (role.equals("display")) {
+            Room room;
+            WSConn old;
+            synchronized (rooms) {
+                room = code.isEmpty() ? null : rooms.get(code);
+                if (room == null) room = createRoom(code.matches("[A-Z2-9]{4}") ? code : null);
+                old = room.display;
+                c.room = room;
+                room.display = c;
+            }
+            patience(c, 0); // the TV page may stay silent as long as it likes
+            if (old != null) {
+                old.send("{\"t\":\"replaced\"}");
+                old.finish();
+            }
+            welcomeTv(room);
             toPhones(room, "{\"t\":\"tv\",\"on\":true}");
-        } else if ("remote".equals(role)) {
+        } else if (role.equals("remote")) {
             Room room = rooms.get(code);
             if (room == null) {
-                c.send("{\"t\":\"err\",\"msg\":\"Room not found. Check the 4-letter code on the TV.\"}");
+                // No TV here yet (both apps are just being opened)? Then the phone keeps trying by itself.
+                boolean tv = false;
+                for (Room r : rooms.values()) tv |= r.display != null;
+                c.send(tv ? "{\"t\":\"err\",\"why\":\"code\",\"msg\":\"Code not found. Check the 4 characters on the TV.\"}"
+                        : "{\"t\":\"err\",\"why\":\"wait\",\"msg\":\"Waiting for the TV.\"}");
                 return;
             }
-            room.remotes.add(c);
+            c.id = id.matches("[A-Za-z0-9]{4,16}") ? id : Long.toHexString(Double.doubleToLongBits(Math.random())).substring(2, 12);
             c.room = room;
-            c.send("{\"t\":\"welcome\",\"role\":\"remote\",\"room\":\"" + room.code + "\"}");
+            patience(c, PHONE_QUIET_MS);
+            WSConn old = room.phones.put(c.id, c); // the same phone on a fresh connection takes its own place back
+            if (old != null) old.close();
+            c.send("{\"t\":\"welcome\",\"role\":\"remote\",\"room\":\"" + room.code + "\",\"id\":\"" + c.id + "\",\"tv\":" + (room.display != null) + "}");
             sayPeers(room);
         }
+    }
+
+    /** Forget all phones: they need the new code. */
+    private void newCode(WSConn tv, Room old) {
+        Room room;
+        synchronized (rooms) {
+            old.display = null;
+            rooms.remove(old.code);
+            room = createRoom(null);
+            tv.room = room;
+            room.display = tv;
+        }
+        for (WSConn p : old.phones.values()) {
+            p.send("{\"t\":\"err\",\"why\":\"code\",\"msg\":\"The TV has a new code.\"}");
+            p.finish();
+        }
+        welcomeTv(room);
     }
 
     private void onClose(WSConn c) {
@@ -429,14 +501,14 @@ public class MiniServer {
             room.display = null;
             toPhones(room, "{\"t\":\"tv\",\"on\":false}");
         }
-        if (room.remotes.remove(c)) sayPeers(room);
-        if (room.display == null && room.remotes.isEmpty()) room.deadAt = System.currentTimeMillis();
+        if (!c.id.isEmpty() && room.phones.remove(c.id, c)) sayPeers(room);
+        if (room.display == null && room.phones.isEmpty()) room.deadAt = System.currentTimeMillis();
     }
 
     private static class Room {
         final String code;
         volatile WSConn display;
-        final Set<WSConn> remotes = ConcurrentHashMap.newKeySet();
+        final Map<String, WSConn> phones = new ConcurrentHashMap<>(); // id -> connection
         volatile long deadAt = System.currentTimeMillis();
 
         Room(String code) {
@@ -447,12 +519,22 @@ public class MiniServer {
     private Room createRoom(String code) {
         while (code == null || code.isEmpty()) {
             StringBuilder sb = new StringBuilder(4);
-            for (int i = 0; i < 4; i++) sb.append(ALPHABET.charAt((int) (Math.random() * ALPHABET.length())));
+            for (int i = 0; i < 4; i++) sb.append(ALPHABET.charAt(random.nextInt(ALPHABET.length())));
             if (!rooms.containsKey(sb.toString())) code = sb.toString();
         }
         Room room = new Room(code);
         rooms.put(code, room);
         return room;
+    }
+
+    private static void patience(WSConn c, int ms) {
+        try { c.socket.setSoTimeout(ms); } catch (SocketException ignored) { }
+    }
+
+    private static void welcomeTv(Room room) {
+        String ip = localIpv4();
+        toTv(room, "{\"t\":\"welcome\",\"role\":\"display\",\"room\":\"" + room.code + "\",\"ip\":" + (ip == null ? "null" : "\"" + ip + "\"") + "}");
+        sayPeers(room);
     }
 
     private static void toTv(Room room, String msg) {
@@ -461,17 +543,24 @@ public class MiniServer {
     }
 
     private static void toPhones(Room room, String msg) {
-        for (WSConn r : room.remotes) r.send(msg);
+        for (WSConn p : room.phones.values()) p.send(msg);
     }
 
     private static void sayPeers(Room room) {
-        toTv(room, "{\"t\":\"peers\",\"n\":" + room.remotes.size() + "}");
+        StringBuilder ids = new StringBuilder();
+        int n = 0;
+        for (String id : room.phones.keySet()) ids.append(n++ == 0 ? "\"" : ",\"").append(id).append('"');
+        toTv(room, "{\"t\":\"peers\",\"n\":" + n + ",\"ids\":[" + ids + "]}");
+    }
+
+    private static String number(double n) {
+        return n == Math.rint(n) && Math.abs(n) < 1e15 ? Long.toString((long) n) : Double.toString(n);
     }
 
     private void dropOldRooms() {
         long now = System.currentTimeMillis();
         for (Room room : rooms.values()) {
-            if (room.display == null && room.remotes.isEmpty() && now - room.deadAt > ROOM_TTL_MS) rooms.remove(room.code);
+            if (room.display == null && room.phones.isEmpty() && now - room.deadAt > ROOM_TTL_MS) rooms.remove(room.code);
         }
     }
 
@@ -491,9 +580,8 @@ public class MiniServer {
                     udpSocket.receive(p);
                     String msg = new String(p.getData(), 0, p.getLength(), StandardCharsets.UTF_8).trim();
                     if (msg.startsWith(DISCOVER_REQUEST)) {
-                        String ip = localIpv4();
-                        if (ip == null) continue;
-                        String reply = DISCOVER_REPLY_PREFIX + ip + " " + httpPort + " Bike Ride TV";
+                        String ip = localIpv4(); // only a hint: the phone uses the address this answer comes from
+                        String reply = DISCOVER_REPLY_PREFIX + (ip == null ? "0.0.0.0" : ip) + " " + httpPort + " " + name;
                         byte[] rb = reply.getBytes(StandardCharsets.UTF_8);
                         udpSocket.send(new DatagramPacket(rb, rb.length, p.getAddress(), p.getPort()));
                     }
@@ -506,22 +594,28 @@ public class MiniServer {
         t.start();
     }
 
+    /** Best guess for the home network: wired or Wi-Fi first, never virtual or phone-to-phone (p2p) links. */
     public static String localIpv4() {
+        String best = null;
+        int bestScore = -1;
         try {
             Enumeration<NetworkInterface> nis = NetworkInterface.getNetworkInterfaces();
             while (nis != null && nis.hasMoreElements()) {
                 NetworkInterface ni = nis.nextElement();
-                if (!ni.isUp() || ni.isLoopback()) continue;
+                if (!ni.isUp() || ni.isLoopback() || ni.getName().matches("(p2p|tun|tap|ppp|docker|br-|veth|virbr|rmnet|dummy).*")) continue;
                 Enumeration<InetAddress> addrs = ni.getInetAddresses();
                 while (addrs.hasMoreElements()) {
                     InetAddress a = addrs.nextElement();
-                    if (a instanceof Inet4Address && !a.isLoopbackAddress()) {
-                        return a.getHostAddress();
+                    if (!(a instanceof Inet4Address) || a.isLoopbackAddress() || a.isLinkLocalAddress()) continue;
+                    int score = (a.isSiteLocalAddress() ? 2 : 0) + (ni.getName().matches("(wl|eth|en).*") ? 1 : 0);
+                    if (score > bestScore) {
+                        best = a.getHostAddress();
+                        bestScore = score;
                     }
                 }
             }
         } catch (SocketException ignored) { }
-        return null;
+        return best;
     }
 
     // ---------------- helpers: sha1, base64, mini JSON ----------------
@@ -655,7 +749,7 @@ public class MiniServer {
                 }
             }
             return data;
-        });
+        }, "Test TV");
         int actual = server.start(port);
         System.out.println("MiniServer listening on port " + actual + " serving " + root.getAbsolutePath());
         Thread.sleep(Long.MAX_VALUE);
