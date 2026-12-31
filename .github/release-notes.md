@@ -7,9 +7,9 @@ You need **both** apps, on the same Wi-Fi:
 | Android phone | **[br-remote.apk](https://github.com/mtabrzai/cargame/releases/latest/download/br-remote.apk)** |
 | Fire TV | **[bike-ride-tv.apk](https://github.com/mtabrzai/cargame/releases/latest/download/bike-ride-tv.apk)** |
 
-**Phone:** open this page on the phone, tap `br-remote.apk`, and allow your browser to install it.
+**Phone** (Android 7 or newer): open this page on the phone, tap `br-remote.apk`, and allow your browser to install it. If Android offers to scan the app first, let it.
 
-**Fire TV:**
+**Fire TV** (Fire OS 6 or newer; sticks with Vega OS cannot install Android apps):
 1. Get the free **Downloader** app from the Appstore.
 2. In Settings > My Fire TV > Developer options > Install unknown apps, switch Downloader on. No Developer options? In My Fire TV > About, press OK on the device name seven times.
 3. In Downloader, open `github.com/mtabrzai/cargame/releases` and choose `bike-ride-tv.apk` in the table above.

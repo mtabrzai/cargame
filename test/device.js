@@ -79,6 +79,10 @@ async function gotIt() {
   }
 }
 const sec = (t) => (t === null ? 'never' : t.toFixed(1) + ' s');
+// "Google Play services has stopped" and the like: a virtual device's own troubles would lie on top of the game and take every key.
+// A crash of our own apps is not hidden by this, healthy() finds it in the crash log.
+const tidy = () => { sh('settings', 'put', 'global', 'hide_error_dialogs', '1'); sh('am', 'broadcast', '-a', 'android.intent.action.CLOSE_SYSTEM_DIALOGS'); };
+const onTop = () => (sh('dumpsys', 'window', 'windows').match(/mCurrentFocus=[^\n]*/) || sh('dumpsys', 'window').match(/mCurrentFocus=[^\n]*/) || ['?'])[0].slice(0, 120);
 
 const about = () => console.log('android', sh('getprop', 'ro.build.version.sdk'), '| webview', (sh('dumpsys', 'webviewupdate').match(/Current WebView package[^\n]*?, ([\d.]+)\)/) || sh('dumpsys', 'package', 'com.google.android.webview').match(/versionName=(\S+)/) || [])[1]);
 const done = () => { console.log(fails ? `\n${fails} FAILED` : '\nALL DEVICE CHECKS PASSED'); process.exit(process.env.REPORT_ONLY ? 0 : fails ? 1 : 0); };
@@ -89,8 +93,10 @@ function healthy() {
 
 async function tvOnly() {
   const { Worker } = require('worker_threads'), port = 18080; about();
-  adb('uninstall', TV); check('S12 the TV app installs', /Success/.test(adb('install', '-r', '-g', apk('tv')))); sh('input', 'keyevent', '82'); sh('logcat', '-c');
-  sh('am', 'start', '-n', `${TV}/${ACT}`); adb('forward', `tcp:${port}`, 'tcp:8080');
+  adb('uninstall', TV); check('S12 the TV app installs', /Success/.test(adb('install', '-r', '-g', apk('tv')))); sh('input', 'keyevent', '82'); tidy(); sh('logcat', '-c');
+  sh('input', 'keyevent', 'HOME'); await wait(4000); shot('tv-0-home');
+  const tile = sh('monkey', '-p', TV, '-c', 'android.intent.category.LEANBACK_LAUNCHER', '1'); check('S12 the TV app can be opened from the home screen of a TV', /Events injected: 1/.test(tile), tile.split('\n').pop());
+  adb('forward', `tcp:${port}`, 'tcp:8080');
   const get = (p) => new Promise((r) => { const q = http.get({ host: '127.0.0.1', port, path: p }, (a) => { let b = ''; a.on('data', (d) => (b += d)); a.on('end', () => r(b)); }); q.on('error', () => r('')); q.setTimeout(3000, () => q.destroy()); });
   let up = ''; for (let i = 0; i < 90 && !up; i++) { up = await get('/tv'); await wait(500); } check('S12 the game server inside the TV app is running', up.startsWith('BIKERIDE 1'), up);
   check('S12 the TV listens for phones and keeps the Wi-Fi awake', /bikeride:find/.test(sh('dumpsys', 'wifi')) || /bikeride/.test(sh('dumpsys', 'wifi')));
@@ -111,8 +117,9 @@ const phone = new Worker(`const { parentPort } = require('worker_threads'), { Ph
   phone.postMessage({ talk: false }); t = await tv.until("__br.mode === 'paused' && __br.pausedBy === 'link'", 8000); check('S5 phone goes silent: the ride pauses', t !== null, sec(t)); await wait(800); shot('tv-3-waiting');
   phone.postMessage({ talk: true }); t = await tv.until("__br.mode === 'ride'", 8000); check('S6 phone is back: the ride carries on by itself', t !== null, sec(t)); await wait(2500);
   await tv.ev("window.__keys = []; addEventListener('keydown', (e) => __keys.push(e.key + ' ' + e.keyCode))");
+  tidy(); await wait(500); const top = onTop();
   sh('input', 'keyevent', 'KEYCODE_DPAD_DOWN'); await wait(700);   // on a device with a touchscreen the first press only leaves touch mode
-  sh('input', 'keyevent', 'KEYCODE_DPAD_CENTER'); t = await tv.until("__br.mode === 'paused'", 6000); sh('input', 'keyevent', 'BACK'); const l = await tv.until("__br.mode === 'lobby'", 6000); check('S12 TV remote: OK pauses, Back returns to the menu', t !== null && l !== null, `OK ${sec(t)}, Back ${sec(l)}, keys seen by the page: ${await tv.ev('__keys.join()')}`);
+  sh('input', 'keyevent', 'KEYCODE_DPAD_CENTER'); t = await tv.until("__br.mode === 'paused'", 6000); sh('input', 'keyevent', 'BACK'); const l = await tv.until("__br.mode === 'lobby'", 6000); check('S12 TV remote: OK pauses, Back returns to the menu', t !== null && l !== null, `OK ${sec(t)}, Back ${sec(l)}, keys seen by the page: ${await tv.ev('__keys.join()')}; ${top}`);
   const f0 = await tv.ev('__br.stage.renderer.info.render.frame'), at = Date.now(); await wait(3000);
   console.log('pictures per second on this virtual device:', (((await tv.ev('__br.stage.renderer.info.render.frame')) - f0) / (Date.now() - at) * 1000).toFixed(1), '| WebGL2:', await tv.ev('__br.stage.renderer.capabilities.isWebGL2'));
   healthy(); done();
@@ -126,7 +133,7 @@ const phone = new Worker(`const { parentPort } = require('worker_threads'), { Ph
   sh('input', 'keyevent', '82'); sh('settings', 'put', 'global', 'overlay_display_devices', '640x360/160'); await wait(3000);
   const tvScreen = [...sh('dumpsys', 'display').matchAll(/mDisplayId=(\d+)/g)].map((m) => m[1]).find((i) => i !== '0') || '0';
   const startTv = () => sh('am', 'start', '--display', tvScreen, '-n', `${TV}/${ACT}`), startPhone = () => sh('am', 'start', '--display', '0', '-n', `${PHONE}/${ACT}`);
-  sh('logcat', '-c'); hold(0);
+  tidy(); sh('logcat', '-c'); hold(0);
 
   // ---- first time ever: phone app opened before the TV app
   startPhone(); await wait(7000); shot('1-phone-looking-for-tv');

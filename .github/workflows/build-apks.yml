@@ -94,6 +94,7 @@ jobs:
           - { name: "15 (current phones), both apps", image: "system-images;android-35;google_apis;x86_64", test: "" }
           - { name: "9 (Fire OS 7), TV app", image: "system-images;android-28;google_apis;x86_64", test: "tv" }
           - { name: "7.1 (Fire OS 6), TV app", image: "system-images;android-25;google_apis;x86_64", test: "tv" }
+          - { name: "11 on a TV with only a remote, TV app", image: "system-images;android-30;android-tv;x86", test: "tv", device: "tv_1080p" }
     env:
       ANDROID_AVD_HOME: /home/runner/.android/avd
     steps:
@@ -130,7 +131,7 @@ jobs:
           yes | "$BIN/sdkmanager" --licenses > /dev/null || true
           "$BIN/sdkmanager" "platform-tools" "emulator" "${{ matrix.image }}" > /dev/null
           mkdir -p "$ANDROID_AVD_HOME"
-          echo no | "$BIN/avdmanager" create avd -n bike -k "${{ matrix.image }}" -d pixel_3a --force
+          echo no | "$BIN/avdmanager" create avd -n bike -k "${{ matrix.image }}" -d ${{ matrix.device || 'pixel_3a' }} --force
 
       - name: Start the virtual device
         run: |
